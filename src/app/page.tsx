@@ -142,19 +142,9 @@ async function loadReputation(id: string): Promise<Reputation> {
     const result = await client
       .from("reputation")
       .select("*")
-      .eq("player_id", id)
+      .eq("id", id)
       .maybeSingle();
-
-    if (!result.error) {
-      row = record(result.data);
-    } else {
-      const fallback = await client
-        .from("reputation")
-        .select("*")
-        .eq("id", id)
-        .maybeSingle();
-      if (!fallback.error) row = record(fallback.data);
-    }
+    if (!result.error) row = record(result.data);
   } catch {
     // A new player or unavailable view has no visible history.
   }
@@ -284,6 +274,8 @@ export default function Home() {
   const myMove = playerMove(match, mySide) ?? selected;
   // Never read or display the opponent's choice while the match is open.
   const opponentMove = isFinished ? playerMove(match, opponentSide) : null;
+  const pointsValue = match?.[mySide === 1 ? "p1_points" : "p2_points"];
+  const myPoints = typeof pointsValue === "number" ? pointsValue : null;
   const myHandle =
     reputations?.me.handle || playerHandle(match, mySide) || savedHandle;
   const opponentHandle =
@@ -455,7 +447,6 @@ export default function Home() {
   useEffect(() => {
     if (!matchId || !myId || myId !== userId) return;
     let active = true;
-    setReputations(null);
 
     void Promise.all([
       loadReputation(myId),
@@ -467,7 +458,7 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, [matchId, myId, opponentId, userId]);
+  }, [matchId, myId, opponentId, userId, isFinished]);
 
   useEffect(() => {
     if (!matchId || !isOpen) return;
@@ -583,6 +574,12 @@ export default function Home() {
   } else if (myMove === "steal" && opponentMove === "steal") {
     resultTitle = "A mess of your own making.";
     resultCopy = `Nobody did ${chore}. The pile grows.`;
+  } else if (isFinished && myMove && !opponentMove) {
+    resultTitle = "They froze.";
+    resultCopy = `${atHandle(opponentHandle)} froze. You got +${myPoints ?? 3}.`;
+  } else if (isFinished && !myMove && opponentMove) {
+    resultTitle = "You froze.";
+    resultCopy = `You froze. ${atHandle(opponentHandle)} took the round.`;
   }
 
   return (
@@ -716,6 +713,9 @@ export default function Home() {
               <div className="chore-card result-card">
                 <p className="eyebrow">HERE’S WHAT HAPPENED</p>
                 <p className="outcome-copy">{resultCopy}</p>
+                {myPoints !== null && (
+                  <p className="outcome-copy">+{myPoints}</p>
+                )}
               </div>
             </>
           ) : (
