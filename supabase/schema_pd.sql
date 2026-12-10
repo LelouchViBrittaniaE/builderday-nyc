@@ -31,6 +31,8 @@ create table if not exists public.matches (
   deadline timestamptz not null default now() + interval '15 seconds',
   resolved_at timestamptz
 );
+-- Columns added after the first run (create table if not exists skips them on reruns).
+alter table public.matches add column if not exists heat int not null default 1;
 create index if not exists matches_resolved_idx on public.matches (resolved_at desc);
 
 -- Secret moves: RLS on, no policies => clients can never read or write directly.
