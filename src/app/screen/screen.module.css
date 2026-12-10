@@ -1,0 +1,171 @@
+.screen {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1fr;
+  grid-template-rows: 1fr auto;
+  gap: 3vw;
+  width: 100vw;
+  height: 100vh;
+  padding: 3vh 3vw;
+  overflow: hidden;
+  background: #0a0a0a;
+  color: #fff;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+.left,
+.center,
+.right {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.left,
+.center {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.qrBox {
+  padding: 1.2vw;
+  background: #fff;
+  border-radius: 1vw;
+}
+
+.qr {
+  display: block;
+  width: min(26vw, 50vh);
+  height: min(26vw, 50vh);
+}
+
+.scan {
+  margin-top: 2vh;
+  font-size: 2.4vw;
+  font-weight: 700;
+  color: #facc15;
+}
+
+.title {
+  margin: 1vh 0 0;
+  font-size: 3.6vw;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.tagline {
+  margin-top: 0.5vh;
+  font-size: 1.8vw;
+  color: #a3a3a3;
+}
+
+.label {
+  font-size: 2.2vw;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a3a3a3;
+}
+
+.trust {
+  font-size: 14vw;
+  font-weight: 900;
+  line-height: 1;
+  color: #4ade80;
+  font-variant-numeric: tabular-nums;
+}
+
+.sub {
+  font-size: 1.4vw;
+  color: #737373;
+}
+
+.heat {
+  margin-top: 3vh;
+  padding: 0.6vh 1.6vw;
+  border: 0.3vw solid #f97316;
+  border-radius: 999px;
+  font-size: 3.4vw;
+  font-weight: 900;
+  color: #f97316;
+}
+
+.board {
+  margin: 1.5vh 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 3vw 1fr auto;
+  gap: 1vw;
+  align-items: baseline;
+  padding: 0.7vh 0;
+  border-bottom: 1px solid #262626;
+  font-size: 2vw;
+}
+
+.rank {
+  color: #737373;
+  font-variant-numeric: tabular-nums;
+}
+
+.handle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.score {
+  font-weight: 800;
+  color: #facc15;
+  font-variant-numeric: tabular-nums;
+}
+
+.ticker {
+  grid-column: 1 / -1;
+  padding-top: 1.5vh;
+  border-top: 2px solid #262626;
+}
+
+.lines {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4vh 3vw;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 1.5vw;
+  font-weight: 600;
+}
+
+.lines li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.split {
+  color: #4ade80;
+}
+
+.steal {
+  color: #f87171;
+}
+
+.both {
+  color: #a3a3a3;
+}
+
+.empty {
+  font-size: 1.6vw;
+  color: #737373;
+}
+
+.error {
+  margin-top: 0.5vh;
+  font-size: 0.8vw;
+  color: #f87171;
+}
