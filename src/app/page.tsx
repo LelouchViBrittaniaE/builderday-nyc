@@ -250,6 +250,9 @@ export default function Home() {
   const [userId, setUserId] = useState("");
   const [handle, setHandle] = useState("");
   const [savedHandle, setSavedHandle] = useState("");
+  const [homeStats, setHomeStats] = useState<{ score: number; heat: number } | null>(
+    null,
+  );
   const [authStatus, setAuthStatus] = useState(
     supabase ? "Signing in…" : "Waiting for configuration",
   );
@@ -344,6 +347,29 @@ export default function Home() {
     let active = true;
 
     void (async () => {
+      const existing = await client
+        .from("reputation")
+        .select("handle,score,heat")
+        .eq("id", userId)
+        .maybeSingle();
+      if (!active) return;
+      const row = existing.data as
+        | { handle?: string; score?: number; heat?: number }
+        | null;
+      if (row?.handle) {
+        setSavedHandle(row.handle);
+        setHandle(row.handle);
+        setHomeStats({
+          score: typeof row.score === "number" ? row.score : 0,
+          heat: typeof row.heat === "number" ? row.heat : 1,
+        });
+        const stored = sessionStorage.getItem("splitsteal-match");
+        if (stored) {
+          setMatchId(stored);
+          setPhase("match");
+        }
+        return;
+      }
       const h = randomHandle();
       const { error: handleError } = await client.rpc("set_handle", { h });
       if (!active) return;
@@ -352,7 +378,8 @@ export default function Home() {
         return;
       }
       setSavedHandle(h);
-      setPhase("waiting");
+      setHandle(h);
+      setHomeStats({ score: 0, heat: 1 });
     })();
 
     return () => {
@@ -413,6 +440,7 @@ export default function Home() {
           setSelected(null);
           setReputations(null);
           setMatchId(id);
+          sessionStorage.setItem("splitsteal-match", id);
           setFallbackDeadline(Date.now() + 15000);
           setNow(Date.now());
           setError("");
@@ -660,6 +688,11 @@ export default function Home() {
             </div>
           </div>
 
+          {savedHandle && homeStats && (
+            <p className="intro-copy">
+              You are @{savedHandle} · {homeStats.score} pts · HEAT x{homeStats.heat}
+            </p>
+          )}
           <form onSubmit={startGame} className="handle-form">
             <label htmlFor="handle" className="eyebrow">
               WHAT SHOULD WE CALL YOU?
@@ -684,7 +717,11 @@ export default function Home() {
               type="submit"
               disabled={!userId || !handle.trim().replace(/^@+/, "") || busy}
             >
-              {busy ? "Joining…" : "Find my opponent"}
+              {busy
+                ? "Joining…"
+                : homeStats && homeStats.score > 0
+                  ? "Play again"
+                  : "Find my opponent"}
               <span aria-hidden="true">↗</span>
             </button>
           </form>
@@ -785,6 +822,7 @@ export default function Home() {
               <button
                 className="primary-button"
                 onClick={() => {
+                  sessionStorage.removeItem("splitsteal-match");
                   setMatchId(null);
                   setMatch(null);
                   setSelected(null);
