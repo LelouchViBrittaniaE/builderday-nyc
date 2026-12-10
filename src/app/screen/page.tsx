@@ -17,7 +17,18 @@ const CHORES = [
   "the litter box",
 ];
 
-type LeaderRow = { id: string; handle: string; score: number; games: number };
+type LeaderRow = {
+  id: string;
+  handle: string;
+  score: number;
+  games: number;
+  heat: number | null;
+};
+const heatOf = (p: LeaderRow) => {
+  const h = Number(p.heat);
+  return Number.isFinite(h) && h > 1 ? Math.floor(h) : 1;
+};
+
 type MatchRow = {
   id: number;
   p1: string;
@@ -29,12 +40,19 @@ type MatchRow = {
 type TickerLine = { id: number; text: string; kind: "split" | "steal" | "both" };
 
 function tickerLine(m: MatchRow, names: Map<string, string>): TickerLine | null {
-  if (!m.p1_move || !m.p2_move) return null;
+  if (!m.p1_move && !m.p2_move) return null;
   const name = (id: string) =>
     id === HOUSE_ID ? "The House" : `@${names.get(id) ?? "someone"}`;
   const a = name(m.p1);
   const b = name(m.p2);
   const chore = CHORES[Number(m.id) % 6];
+  // No-show: one move is NULL on a done match. Show that player as frozen.
+  if (!m.p1_move || !m.p2_move) {
+    const [mover, move, frozen] = m.p1_move
+      ? [a, m.p1_move, b]
+      : [b, m.p2_move as "split" | "steal", a];
+    return { id: m.id, kind: "both", text: `${mover} ${move}, ${frozen} froze on ${chore}.` };
+  }
   if (m.p1_move === "split" && m.p2_move === "split") {
     return { id: m.id, kind: "split", text: `${a} and ${b} share ${chore}.` };
   }
@@ -47,7 +65,6 @@ function tickerLine(m: MatchRow, names: Map<string, string>): TickerLine | null 
 
 export default function ScreenPage() {
   const [trust, setTrust] = useState<number | null>(null);
-  const [heat, setHeat] = useState<number>(1);
   const [leaders, setLeaders] = useState<LeaderRow[]>([]);
   const [ticker, setTicker] = useState<TickerLine[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -58,10 +75,9 @@ export default function ScreenPage() {
     inFlight.current = true;
     const errs: string[] = [];
     try {
-      const [trustRes, heatRes, lbRes, matchRes] = await Promise.all([
+      const [trustRes, lbRes, matchRes] = await Promise.all([
         supabase.from("trust_meter").select("moves_60s, split_pct").maybeSingle(),
-        supabase.rpc("current_heat"),
-        supabase.from("leaderboard").select("id, handle, score, games").limit(10),
+        supabase.from("leaderboard").select("id, handle, score, games, heat").limit(10),
         supabase
           .from("matches")
           .select("id, p1, p2, p1_move, p2_move, resolved_at")
@@ -72,9 +88,6 @@ export default function ScreenPage() {
 
       if (trustRes.error) errs.push(`trust_meter: ${trustRes.error.message}`);
       else setTrust((trustRes.data?.split_pct as number | null) ?? null);
-
-      if (heatRes.error) errs.push(`current_heat: ${heatRes.error.message}`);
-      else if (typeof heatRes.data === "number") setHeat(heatRes.data);
 
       if (lbRes.error) errs.push(`leaderboard: ${lbRes.error.message}`);
       else setLeaders((lbRes.data ?? []) as LeaderRow[]);
@@ -135,6 +148,12 @@ export default function ScreenPage() {
     };
   }, [refresh]);
 
+  // Personal heat streak (1..5). Highest heat wins; ties keep leaderboard order.
+  const hottest = leaders.reduce<LeaderRow | null>(
+    (best, p) => (heatOf(p) > (best ? heatOf(best) : 1) ? p : best),
+    null,
+  );
+
   return (
     <main className={styles.screen}>
       <section className={styles.left}>
@@ -150,7 +169,10 @@ export default function ScreenPage() {
         <div className={styles.label}>Trust in NYC</div>
         <div className={styles.trust}>{trust === null ? "—" : `${trust}%`}</div>
         <div className={styles.sub}>split in the last 60 seconds</div>
-        <div className={styles.heat}>HEAT x{heat}</div>
+        <div className={styles.streakLabel}>Hottest streak</div>
+        <div className={styles.heat}>
+          {hottest ? `@${hottest.handle} x${heatOf(hottest)}` : "No streaks yet"}
+        </div>
       </section>
 
       <section className={styles.right}>
@@ -160,7 +182,10 @@ export default function ScreenPage() {
             <li key={p.id} className={styles.row}>
               <span className={styles.rank}>{i + 1}</span>
               <span className={styles.handle}>@{p.handle}</span>
-              <span className={styles.score}>{p.score}</span>
+              <span className={styles.score}>
+                {heatOf(p) > 1 && <span className={styles.badge}>x{heatOf(p)}</span>}
+                {p.score}
+              </span>
             </li>
           ))}
           {leaders.length === 0 && <li className={styles.empty}>No scores yet</li>}

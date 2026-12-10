@@ -80,8 +80,21 @@
   color: #737373;
 }
 
-.heat {
+.streakLabel {
   margin-top: 3vh;
+  font-size: 1.4vw;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a3a3a3;
+}
+
+.heat {
+  margin-top: 1vh;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   padding: 0.6vh 1.6vw;
   border: 0.3vw solid #f97316;
   border-radius: 999px;
@@ -122,6 +135,17 @@
   font-weight: 800;
   color: #facc15;
   font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  margin-right: 0.8vw;
+  padding: 0 0.6vw;
+  border: 0.15vw solid #f97316;
+  border-radius: 999px;
+  font-size: 1.3vw;
+  font-weight: 900;
+  color: #f97316;
+  vertical-align: middle;
 }
 
 .ticker {
