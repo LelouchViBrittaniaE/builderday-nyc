@@ -1,40 +1,77 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { supabase, supabaseConfigured } from "@/lib/supabase";
+import { useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import { supabase } from "@/lib/supabase";
+
+const BUILDER_DAY_URL = "https://builderday-nyc.vercel.app";
 
 export default function Home() {
-  const [here, setHere] = useState(0);
-  const [status, setStatus] = useState("connecting");
+  const [mounted, setMounted] = useState(false);
+  const [status, setStatus] = useState(
+    supabase ? "Signing in…" : "Waiting for configuration…",
+  );
+  const signInRequest = useRef<Promise<boolean> | null>(null);
 
   useEffect(() => {
+    setMounted(true);
+
     if (!supabase) {
-      setStatus("supabase not configured");
       return;
     }
-    const me = crypto.randomUUID();
-    const channel = supabase.channel("room:nyc", { config: { presence: { key: me } } });
-    channel
-      .on("presence", { event: "sync" }, () => {
-        setHere(Object.keys(channel.presenceState()).length);
-      })
-      .subscribe(async (s) => {
-        setStatus(s.toLowerCase());
-        if (s === "SUBSCRIBED") await channel.track({ at: Date.now() });
-      });
+
+    let active = true;
+
+    // Reuse the request if development Strict Mode reruns this effect.
+    if (!signInRequest.current) {
+      signInRequest.current = supabase.auth
+        .signInAnonymously()
+        .then(({ data, error }) => !error && Boolean(data.session))
+        .catch(() => false);
+    }
+
+    void signInRequest.current.then((signedIn) => {
+      if (active) {
+        setStatus(signedIn ? "Signed in" : "Waiting to sign in…");
+      }
+    });
+
     return () => {
-      supabase?.removeChannel(channel);
+      active = false;
     };
   }, []);
 
   return (
-    <main className="min-h-screen flex flex-col items-center justify-center gap-6 bg-neutral-950 text-white p-6 text-center">
-      <p className="text-sm uppercase tracking-widest text-emerald-400">Builder Day · NYC</p>
-      <h1 className="text-5xl font-bold">{here}</h1>
-      <p className="text-neutral-300">builders here right now</p>
-      <p className="text-xs text-neutral-500">
-        realtime: {status} {supabaseConfigured ? "" : "(add env vars)"}
+    <main className="phone-shell">
+      <h1 className="phone-title">Builder Day · NYC</h1>
+
+      <p
+        className={`auth-status${status === "Signed in" ? " auth-status--signed-in" : ""}`}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {status}
       </p>
+
+      <figure className="qr-section">
+        <div className="qr-square">
+          {mounted && (
+            <QRCodeSVG
+              value={BUILDER_DAY_URL}
+              size={240}
+              level="M"
+              marginSize={4}
+              bgColor="#FFFFFF"
+              fgColor="#000000"
+              title="QR code for https://builderday-nyc.vercel.app"
+            />
+          )}
+        </div>
+        <figcaption className="qr-caption">
+          Scan to open Builder Day
+        </figcaption>
+      </figure>
     </main>
   );
 }
