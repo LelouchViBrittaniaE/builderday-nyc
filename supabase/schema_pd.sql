@@ -175,11 +175,15 @@ begin
     update matches set status = 'done', p1_move = m1, p2_move = m2,
            p1_points = a, p2_points = b, resolved_at = now()
      where id = mid;
-    if m1 is not null then
-      update players set score = score + a where id = m.p1;
+    if m1 is not null then   -- the chooser's move still counts toward their record
+      update players set score = score + a, games = games + 1,
+             splits = splits + (m1 = 'split')::int, steals = steals + (m1 = 'steal')::int
+       where id = m.p1;
     end if;
     if m2 is not null then
-      update players set score = score + b where id = m.p2;
+      update players set score = score + b, games = games + 1,
+             splits = splits + (m2 = 'split')::int, steals = steals + (m2 = 'steal')::int
+       where id = m.p2;
     end if;
     return;
   end if;
