@@ -6,6 +6,15 @@ import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/lib/supabase";
 
 const BUILDER_DAY_URL = "https://builderday-nyc.vercel.app";
+const HANDLE_WORDS = [
+  "pigeon", "bagel", "otter", "taxi", "metro", "pretzel", "ferry",
+  "stoop", "bodega", "knight", "harbor", "lantern", "sparrow", "comet",
+];
+
+function randomHandle(): string {
+  const word = HANDLE_WORDS[Math.floor(Math.random() * HANDLE_WORDS.length)];
+  return `${word}${Math.floor(Math.random() * 90) + 10}`;
+}
 const CHORES = [
   "the dishes",
   "the trash",
@@ -328,6 +337,28 @@ export default function Home() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !userId || phase !== "entry" || savedHandle) return;
+    let active = true;
+
+    void (async () => {
+      const h = randomHandle();
+      const { error: handleError } = await client.rpc("set_handle", { h });
+      if (!active) return;
+      if (handleError) {
+        setError(errorMessage(handleError));
+        return;
+      }
+      setSavedHandle(h);
+      setPhase("waiting");
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [userId, phase, savedHandle]);
 
   useEffect(() => {
     const client = supabase;
@@ -687,6 +718,7 @@ export default function Home() {
         <section className="screen waiting-screen" role="status">
           <p className="eyebrow accent-text">PAIRED UP</p>
           <h1>Setting the table…</h1>
+          {savedHandle && <p className="intro-copy">You are @{savedHandle}</p>}
         </section>
       )}
 
