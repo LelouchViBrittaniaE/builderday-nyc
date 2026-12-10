@@ -1,77 +1,874 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/lib/supabase";
 
 const BUILDER_DAY_URL = "https://builderday-nyc.vercel.app";
+const CHORES = [
+  "the dishes",
+  "the trash",
+  "the laundry",
+  "the bathroom",
+  "the vacuuming",
+  "the litter box",
+];
+
+type Row = Record<string, unknown>;
+type Move = "split" | "steal";
+type Phase = "entry" | "waiting" | "match";
+type Reputation = {
+  handle: string;
+  last5: string;
+  heat: number;
+};
+
+const EMPTY_REPUTATION: Reputation = {
+  handle: "",
+  last5: "",
+  heat: 1,
+};
+
+function text(row: Row | null, keys: string[]): string {
+  for (const key of keys) {
+    const value = row?.[key];
+    if (typeof value === "string" || typeof value === "number") {
+      return String(value);
+    }
+  }
+  return "";
+}
+
+function record(value: unknown): Row | null {
+  const item = Array.isArray(value) ? value[0] : value;
+  return item && typeof item === "object" ? (item as Row) : null;
+}
+
+function matchIdFrom(value: unknown): string | null {
+  if (typeof value === "number" || typeof value === "string") {
+    return String(value);
+  }
+  const row = record(value);
+  return row ? text(row, ["match_id", "id", "mid"]) || null : null;
+}
+
+function playerId(row: Row | null, side: 1 | 2): string {
+  return text(
+    row,
+    side === 1
+      ? [
+          "player1_id",
+          "player1",
+          "p1_id",
+          "p1",
+          "player_a_id",
+          "player_a",
+          "a_id",
+          "a",
+        ]
+      : [
+          "player2_id",
+          "player2",
+          "p2_id",
+          "p2",
+          "player_b_id",
+          "player_b",
+          "b_id",
+          "b",
+        ],
+  );
+}
+
+function playerHandle(row: Row | null, side: 1 | 2): string {
+  return text(
+    row,
+    side === 1
+      ? ["player1_handle", "p1_handle", "handle1", "handle_a", "a_handle"]
+      : ["player2_handle", "p2_handle", "handle2", "handle_b", "b_handle"],
+  );
+}
+
+function playerMove(row: Row | null, side: 1 | 2): Move | null {
+  const value = text(
+    row,
+    side === 1
+      ? [
+          "player1_move",
+          "p1_move",
+          "move_p1",
+          "move1",
+          "move_1",
+          "move_a",
+          "a_move",
+        ]
+      : [
+          "player2_move",
+          "p2_move",
+          "move_p2",
+          "move2",
+          "move_2",
+          "move_b",
+          "b_move",
+        ],
+  );
+  return value === "split" || value === "steal" ? value : null;
+}
+
+function numericHeat(row: Row | null): number | null {
+  const heat = row?.heat;
+  return typeof heat === "number" && Number.isFinite(heat) ? heat : null;
+}
+
+function atHandle(handle: string): string {
+  return `@${handle.replace(/^@+/, "")}`;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) {
+    return String(error.message);
+  }
+  return "Something went wrong. Please try again.";
+}
+
+async function loadReputation(id: string): Promise<Reputation> {
+  const client = supabase;
+  if (!client || !id) return { ...EMPTY_REPUTATION };
+
+  let row: Row | null = null;
+
+  try {
+    const result = await client
+      .from("reputation")
+      .select("*")
+      .eq("player_id", id)
+      .maybeSingle();
+
+    if (!result.error) {
+      row = record(result.data);
+    } else {
+      const fallback = await client
+        .from("reputation")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
+      if (!fallback.error) row = record(fallback.data);
+    }
+  } catch {
+    // A new player or unavailable view has no visible history.
+  }
+
+  let heat = numericHeat(row);
+  if (heat === null) {
+    try {
+      const result = await client
+        .from("players")
+        .select("heat")
+        .eq("id", id)
+        .maybeSingle();
+      if (!result.error) heat = numericHeat(record(result.data));
+    } catch {
+      // Older schemas may not have a personal heat column.
+    }
+  }
+
+  return {
+    handle: text(row, ["handle"]),
+    last5: text(row, ["last5"]),
+    heat: heat ?? 1,
+  };
+}
+
+async function fetchMatch(id: string): Promise<Row | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("matches")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw error;
+  return record(data);
+}
+
+function History({ last5 }: { last5: string }) {
+  return (
+    <div className="history">
+      <div
+        className="history-dots"
+        role="img"
+        aria-label={
+          last5
+            ? `Recent moves: ${last5
+                .slice(0, 5)
+                .split("")
+                .map((move) => (move === "S" ? "split" : "steal"))
+                .join(", ")}`
+            : "No history"
+        }
+      >
+        {Array.from({ length: 5 }, (_, index) => (
+          <span
+            key={index}
+            className={`history-dot ${
+              last5[index] === "S"
+                ? "history-dot--split"
+                : last5[index] === "X"
+                  ? "history-dot--steal"
+                  : "history-dot--missing"
+            }`}
+          />
+        ))}
+      </div>
+      <span className="history-label">{last5 ? "LAST 5" : "NO HISTORY"}</span>
+    </div>
+  );
+}
+
+function PlayerCard({
+  label,
+  handle,
+  reputation,
+}: {
+  label: string;
+  handle: string;
+  reputation: Reputation;
+}) {
+  return (
+    <div className="player-card">
+      <div className="player-topline">
+        <span className="eyebrow">{label}</span>
+        <span className="heat">HEAT x{reputation.heat}</span>
+      </div>
+      <strong className="player-handle">{atHandle(handle)}</strong>
+      <History last5={reputation.last5} />
+    </div>
+  );
+}
 
 export default function Home() {
-  const [mounted, setMounted] = useState(false);
-  const [status, setStatus] = useState(
-    supabase ? "Signing in…" : "Waiting for configuration…",
+  const [phase, setPhase] = useState<Phase>("entry");
+  const [userId, setUserId] = useState("");
+  const [handle, setHandle] = useState("");
+  const [savedHandle, setSavedHandle] = useState("");
+  const [authStatus, setAuthStatus] = useState(
+    supabase ? "Signing in…" : "Waiting for configuration",
   );
-  const signInRequest = useRef<Promise<boolean> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [matchId, setMatchId] = useState<string | null>(null);
+  const [match, setMatch] = useState<Row | null>(null);
+  const [selected, setSelected] = useState<Move | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [reputations, setReputations] = useState<{
+    me: Reputation;
+    opponent: Reputation;
+  } | null>(null);
+  const [now, setNow] = useState(0);
+  const [fallbackDeadline, setFallbackDeadline] = useState(0);
+  const [leaderboard, setLeaderboard] = useState<Row[]>([]);
+  const [leaderboardStatus, setLeaderboardStatus] = useState("Loading…");
+
+  const signInRequest = useRef<Promise<string> | null>(null);
+  const expiredMatch = useRef<string | null>(null);
+  const submittingRef = useRef(false);
+
+  const mySide: 1 | 2 = userId && userId === playerId(match, 2) ? 2 : 1;
+  const opponentSide: 1 | 2 = mySide === 1 ? 2 : 1;
+  const myId = playerId(match, mySide);
+  const opponentId = playerId(match, opponentSide);
+  const status = text(match, ["status"]).toLowerCase();
+  const isOpen = status === "open";
+  const isFinished = Boolean(match && status && !isOpen);
+  const chore = match ? CHORES[Number(match.id) % 6] : CHORES[0];
+  const myMove = playerMove(match, mySide) ?? selected;
+  // Never read or display the opponent's choice while the match is open.
+  const opponentMove = isFinished ? playerMove(match, opponentSide) : null;
+  const myHandle =
+    reputations?.me.handle || playerHandle(match, mySide) || savedHandle;
+  const opponentHandle =
+    reputations?.opponent.handle ||
+    playerHandle(match, opponentSide) ||
+    (opponentId ? "opponent" : "house");
+
+  const deadlineValue = text(match, [
+    "expires_at",
+    "deadline",
+    "ends_at",
+    "deadline_at",
+  ]);
+  const parsedDeadline = deadlineValue ? Date.parse(deadlineValue) : NaN;
+  const deadline = Number.isFinite(parsedDeadline)
+    ? parsedDeadline
+    : fallbackDeadline;
+  const secondsLeft = deadline
+    ? Math.max(0, Math.ceil((deadline - now) / 1000))
+    : 15;
 
   useEffect(() => {
-    setMounted(true);
-
-    if (!supabase) {
-      return;
-    }
+    const client = supabase;
+    if (!client) return;
 
     let active = true;
-
-    // Reuse the request if development Strict Mode reruns this effect.
     if (!signInRequest.current) {
-      signInRequest.current = supabase.auth
+      signInRequest.current = client.auth
         .signInAnonymously()
-        .then(({ data, error }) => !error && Boolean(data.session))
-        .catch(() => false);
+        .then(({ data, error: authError }) => {
+          if (authError) throw authError;
+          if (!data.user) throw new Error("Could not sign in.");
+          return data.user.id;
+        });
     }
 
-    void signInRequest.current.then((signedIn) => {
-      if (active) {
-        setStatus(signedIn ? "Signed in" : "Waiting to sign in…");
-      }
-    });
+    void signInRequest.current
+      .then((id) => {
+        if (!active) return;
+        setUserId(id);
+        setAuthStatus("Ready to play");
+      })
+      .catch((authError: unknown) => {
+        if (!active) return;
+        setAuthStatus("Unable to sign in");
+        setError(errorMessage(authError));
+      });
 
     return () => {
       active = false;
     };
   }, []);
 
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !userId) return;
+    let active = true;
+
+    void (async () => {
+      try {
+        const { data, error: queryError } = await client
+          .from("leaderboard")
+          .select("*")
+          .limit(10);
+        if (queryError) throw queryError;
+        if (active) {
+          setLeaderboard((data ?? []) as Row[]);
+          setLeaderboardStatus(data?.length ? "" : "No rounds yet. Set the tone.");
+        }
+      } catch {
+        if (active) setLeaderboardStatus("Leaderboard unavailable");
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [userId, isFinished]);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client || phase !== "waiting") return;
+
+    let active = true;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
+
+    const queue = async () => {
+      try {
+        const { data, error: queueError } = await client.rpc("join_queue");
+        if (queueError) throw queueError;
+        if (!active) return;
+
+        let id = matchIdFrom(data);
+        if (!id && Date.now() - startedAt >= 5000) {
+          const house = await client.rpc("play_house");
+          if (house.error) throw house.error;
+          if (!active) return;
+          id = matchIdFrom(house.data);
+        }
+
+        if (id) {
+          setMatch(null);
+          setSelected(null);
+          setReputations(null);
+          setMatchId(id);
+          setFallbackDeadline(Date.now() + 15000);
+          setNow(Date.now());
+          setError("");
+          setPhase("match");
+          return;
+        }
+        setError("");
+      } catch (queueError: unknown) {
+        if (active) setError(errorMessage(queueError));
+      }
+
+      if (active) timeout = setTimeout(() => void queue(), 2000);
+    };
+
+    void queue();
+
+    return () => {
+      active = false;
+      if (timeout) clearTimeout(timeout);
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !matchId) return;
+    let active = true;
+
+    const refresh = async () => {
+      try {
+        const row = await fetchMatch(matchId);
+        if (active && row) setMatch(row);
+      } catch (matchError: unknown) {
+        if (active) setError(errorMessage(matchError));
+      }
+    };
+
+    const channel = client
+      .channel(`match:${matchId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "matches",
+          filter: `id=eq.${matchId}`,
+        },
+        (payload) => {
+          if (active) setMatch(payload.new as Row);
+        },
+      )
+      .subscribe((subscriptionStatus) => {
+        if (subscriptionStatus === "SUBSCRIBED") void refresh();
+      });
+
+    void refresh();
+
+    return () => {
+      active = false;
+      void client.removeChannel(channel);
+    };
+  }, [matchId]);
+
+  useEffect(() => {
+    if (!matchId || !myId || myId !== userId) return;
+    let active = true;
+    setReputations(null);
+
+    void Promise.all([
+      loadReputation(myId),
+      loadReputation(opponentId),
+    ]).then(([me, opponent]) => {
+      if (active) setReputations({ me, opponent });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [matchId, myId, opponentId, userId]);
+
+  useEffect(() => {
+    if (!matchId || !isOpen) return;
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(interval);
+  }, [matchId, isOpen]);
+
+  useEffect(() => {
+    const client = supabase;
+    if (
+      !client ||
+      !matchId ||
+      !isOpen ||
+      secondsLeft > 0 ||
+      expiredMatch.current === matchId
+    ) {
+      return;
+    }
+
+    expiredMatch.current = matchId;
+    let active = true;
+
+    void (async () => {
+      try {
+        const { error: expireError } = await client.rpc("expire_match", {
+          mid: matchId,
+        });
+        if (expireError) throw expireError;
+        const row = await fetchMatch(matchId);
+        if (active && row) setMatch(row);
+      } catch (expireError: unknown) {
+        if (active) setError(errorMessage(expireError));
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [matchId, isOpen, secondsLeft]);
+
+  async function startGame(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const client = supabase;
+    const h = handle.trim().replace(/^@+/, "");
+    if (!client || !userId || !h || busy) return;
+
+    setBusy(true);
+    setError("");
+    try {
+      const { error: handleError } = await client.rpc("set_handle", { h });
+      if (handleError) throw handleError;
+      setSavedHandle(h);
+      setPhase("waiting");
+    } catch (handleError: unknown) {
+      setError(errorMessage(handleError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitMove(mv: Move) {
+    const client = supabase;
+    if (
+      !client ||
+      !matchId ||
+      !isOpen ||
+      !reputations ||
+      myId !== userId ||
+      myMove ||
+      secondsLeft === 0 ||
+      submittingRef.current
+    ) {
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    setError("");
+    try {
+      const { error: moveError } = await client.rpc("submit_move", {
+        mid: matchId,
+        mv,
+      });
+      if (moveError) throw moveError;
+      setSelected(mv);
+      try {
+        const row = await fetchMatch(matchId);
+        if (row) setMatch(row);
+      } catch {
+        // The realtime subscription can still deliver the committed move.
+      }
+    } catch (moveError: unknown) {
+      setError(errorMessage(moveError));
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  let resultTitle = "Round ended";
+  let resultCopy = "No completed outcome was recorded.";
+
+  if (myMove === "split" && opponentMove === "split") {
+    resultTitle = "A little trust. Less mess.";
+    resultCopy = `You and ${atHandle(opponentHandle)} share ${chore}.`;
+  } else if (myMove === "steal" && opponentMove === "split") {
+    resultTitle = "You got away with it.";
+    resultCopy = `${atHandle(opponentHandle)} does ${chore}. You walk free.`;
+  } else if (myMove === "split" && opponentMove === "steal") {
+    resultTitle = "That’s cold.";
+    resultCopy = `${atHandle(opponentHandle)} stuck you with ${chore}.`;
+  } else if (myMove === "steal" && opponentMove === "steal") {
+    resultTitle = "A mess of your own making.";
+    resultCopy = `Nobody did ${chore}. The pile grows.`;
+  }
+
   return (
     <main className="phone-shell">
-      <h1 className="phone-title">Builder Day · NYC</h1>
+      <header className="app-header">
+        <Link className="wordmark" href="/" aria-label="Split or Steal home">
+          SPLIT <span>/</span> STEAL
+        </Link>
+        <span className="city-tag">NYC</span>
+      </header>
 
-      <p
-        className={`auth-status${status === "Signed in" ? " auth-status--signed-in" : ""}`}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        {status}
-      </p>
+      {phase === "entry" && (
+        <section className="screen entry-screen">
+          <p className="eyebrow accent-text">ONE CITY. TWO CHOICES.</p>
+          <h1>
+            Who does
+            <br />
+            <span className="accent-text">the dishes?</span>
+          </h1>
+          <p className="intro-copy">
+            Get paired. Split or steal.
+            <br />
+            Live with it.
+          </p>
 
-      <figure className="qr-section">
-        <div className="qr-square">
-          {mounted && (
-            <QRCodeSVG
-              value={BUILDER_DAY_URL}
-              size={240}
-              level="M"
-              marginSize={4}
-              bgColor="#FFFFFF"
-              fgColor="#000000"
-              title="QR code for https://builderday-nyc.vercel.app"
-            />
+          <div className="rules-card">
+            <div className="rule-row">
+              <span className="rule-symbol split-text">S / S</span>
+              <div>
+                <strong>Both split</strong>
+                <p>Share the chore. Everyone does their part.</p>
+              </div>
+            </div>
+            <div className="rule-row">
+              <span className="rule-symbol steal-text">S / X</span>
+              <div>
+                <strong>One steals</strong>
+                <p>The splitter does it all. The thief walks.</p>
+              </div>
+            </div>
+            <div className="rule-row">
+              <span className="rule-symbol muted-text">X / X</span>
+              <div>
+                <strong>Both steal</strong>
+                <p>Nobody does it. The pile grows.</p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={startGame} className="handle-form">
+            <label htmlFor="handle" className="eyebrow">
+              WHAT SHOULD WE CALL YOU?
+            </label>
+            <div className="handle-input">
+              <span aria-hidden="true">@</span>
+              <input
+                id="handle"
+                name="handle"
+                value={handle}
+                onChange={(event) => setHandle(event.target.value)}
+                placeholder="your_handle"
+                autoComplete="nickname"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                disabled={!userId || busy}
+              />
+            </div>
+            <button
+              className="primary-button"
+              type="submit"
+              disabled={!userId || !handle.trim().replace(/^@+/, "") || busy}
+            >
+              {busy ? "Joining…" : "Find my opponent"}
+              <span aria-hidden="true">↗</span>
+            </button>
+          </form>
+          <p className="connection-status" role="status">
+            {authStatus}
+          </p>
+        </section>
+      )}
+
+      {phase === "waiting" && (
+        <section className="screen waiting-screen" aria-live="polite">
+          <p className="eyebrow accent-text">YOU’RE IN THE QUEUE</p>
+          <div className="waiting-mark" aria-hidden="true">
+            <span>S</span>
+            <span>X</span>
+          </div>
+          <h1>Finding your other half.</h1>
+          <p className="intro-copy">
+            Another New Yorker. One shared chore.
+            <br />
+            The house steps in if nobody’s around.
+          </p>
+          <div className="waiting-status">
+            <span className="pulse-dot" />
+            Looking for an opponent…
+          </div>
+        </section>
+      )}
+
+      {phase === "match" && !match && (
+        <section className="screen waiting-screen" role="status">
+          <p className="eyebrow accent-text">PAIRED UP</p>
+          <h1>Setting the table…</h1>
+        </section>
+      )}
+
+      {phase === "match" && match && (
+        <section className="screen match-screen">
+          <div className="round-heading">
+            <span className="eyebrow">
+              {isFinished ? "THE VERDICT" : "YOUR MOVE"}
+            </span>
+            {!isFinished && (
+              <span
+                className={`timer${secondsLeft <= 5 ? " timer--urgent" : ""}`}
+                role="timer"
+                aria-label={`${secondsLeft} seconds remaining`}
+              >
+                {String(secondsLeft).padStart(2, "0")}s
+              </span>
+            )}
+          </div>
+
+          {isFinished ? (
+            <>
+              <h1 className="result-title">{resultTitle}</h1>
+              <div className="chore-card result-card">
+                <p className="eyebrow">HERE’S WHAT HAPPENED</p>
+                <p className="outcome-copy">{resultCopy}</p>
+              </div>
+            </>
+          ) : (
+            <div className="chore-card">
+              <p className="eyebrow">ON THE LINE TODAY</p>
+              <h1>{chore}</h1>
+              <p>Someone has to do it. Right?</p>
+            </div>
           )}
-        </div>
-        <figcaption className="qr-caption">
-          Scan to open Builder Day
-        </figcaption>
-      </figure>
+
+          <div className="players-grid">
+            <PlayerCard
+              label="YOU"
+              handle={myHandle}
+              reputation={reputations?.me ?? EMPTY_REPUTATION}
+            />
+            <PlayerCard
+              label="OPPONENT"
+              handle={opponentHandle}
+              reputation={reputations?.opponent ?? EMPTY_REPUTATION}
+            />
+          </div>
+
+          {isFinished ? (
+            <>
+              <div className="revealed-moves">
+                <span>
+                  You <strong>{myMove?.toUpperCase() ?? "NO MOVE"}</strong>
+                </span>
+                <span>
+                  Them{" "}
+                  <strong>{opponentMove?.toUpperCase() ?? "NO MOVE"}</strong>
+                </span>
+              </div>
+              <button
+                className="primary-button"
+                onClick={() => {
+                  setMatchId(null);
+                  setMatch(null);
+                  setSelected(null);
+                  setReputations(null);
+                  setError("");
+                  setPhase("waiting");
+                }}
+              >
+                Go again <span aria-hidden="true">↗</span>
+              </button>
+              <figure className="qr-section">
+                <div className="qr-square">
+                  <QRCodeSVG
+                    value={BUILDER_DAY_URL}
+                    size={112}
+                    level="M"
+                    marginSize={4}
+                    bgColor="#ffffff"
+                    fgColor="#111111"
+                    title="Open Split or Steal: NYC"
+                  />
+                </div>
+                <figcaption>
+                  <strong>Bring someone into the mess.</strong>
+                  <span>Scan to play Split or Steal: NYC</span>
+                </figcaption>
+              </figure>
+            </>
+          ) : (
+            <>
+              <p className="decision-caption" role="status">
+                {myMove
+                  ? `You chose ${myMove.toUpperCase()}. Waiting for the reveal…`
+                  : secondsLeft === 0
+                    ? "Time’s up. Settling the round…"
+                    : !reputations
+                      ? "Loading both reputations before you choose…"
+                      : "Read the history. Make your call."}
+              </p>
+              <div className="move-buttons">
+                <button
+                  className="move-button move-button--split"
+                  disabled={
+                    !isOpen ||
+                    !reputations ||
+                    myId !== userId ||
+                    Boolean(myMove) ||
+                    submitting ||
+                    secondsLeft === 0
+                  }
+                  onClick={() => void submitMove("split")}
+                >
+                  <span className="move-icon" aria-hidden="true">=</span>
+                  <strong>SPLIT</strong>
+                  <span>Do your part</span>
+                </button>
+                <button
+                  className="move-button move-button--steal"
+                  disabled={
+                    !isOpen ||
+                    !reputations ||
+                    myId !== userId ||
+                    Boolean(myMove) ||
+                    submitting ||
+                    secondsLeft === 0
+                  }
+                  onClick={() => void submitMove("steal")}
+                >
+                  <span className="move-icon" aria-hidden="true">×</span>
+                  <strong>STEAL</strong>
+                  <span>Take your chances</span>
+                </button>
+              </div>
+              <p className="fine-print">
+                Choices stay hidden until the round closes.
+              </p>
+            </>
+          )}
+        </section>
+      )}
+
+      {error && (
+        <p className="error-message" role="alert">
+          {error}
+        </p>
+      )}
+
+      {(phase === "entry" || isFinished) && (
+        <section className="leaderboard-section" aria-label="Leaderboard">
+          <div className="section-heading">
+            <h2>THE BLOCK</h2>
+            <span className="eyebrow">LEADERBOARD</span>
+          </div>
+          {!supabase ? (
+            <p className="empty-state">Waiting for configuration</p>
+          ) : leaderboardStatus ? (
+            <p className="empty-state">{leaderboardStatus}</p>
+          ) : (
+            <ol className="leaderboard-list">
+              {leaderboard.map((row, index) => (
+                <li key={text(row, ["player_id", "id", "handle"]) || index}>
+                  <span className="rank">{String(index + 1).padStart(2, "0")}</span>
+                  <span className="leader-handle">
+                    {atHandle(text(row, ["handle"]) || "anonymous")}
+                  </span>
+                  <span className="leader-score">
+                    {text(row, ["score", "points", "wins"]) || "—"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
+      <footer className="app-footer">SMALL CHOICES. SHARED CONSEQUENCES.</footer>
     </main>
   );
 }
