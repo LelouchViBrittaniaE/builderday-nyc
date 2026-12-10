@@ -26,6 +26,7 @@ create table if not exists public.matches (
   p2_move text check (p2_move in ('split', 'steal')),
   p1_points int,
   p2_points int,
+  heat int not null default 1,            -- payoff multiplier, fixed when the match is created
   created_at timestamptz not null default now(),
   deadline timestamptz not null default now() + interval '15 seconds',
   resolved_at timestamptz
@@ -52,9 +53,47 @@ drop policy if exists "players insert self" on public.players;
 create policy "players insert self" on public.players for insert with check (id = auth.uid());
 drop policy if exists "players rename self" on public.players;
 create policy "players rename self" on public.players for update using (id = auth.uid()) with check (id = auth.uid());
--- Stop clients from editing their own score: only handle is updatable.
-revoke update on public.players from anon, authenticated;
+-- Stop clients from forging scores: only handle is insertable/updatable.
+revoke insert, update on public.players from anon, authenticated;
+grant insert (handle) on public.players to anon, authenticated;
 grant update (handle) on public.players to anon, authenticated;
+
+-- The House: a server-side opponent for lone scanners.
+insert into public.players (id, handle)
+values ('00000000-0000-0000-0000-000000000001', 'The House')
+on conflict (id) do nothing;
+
+-- Heat: room-wide payoff multiplier that climbs over time once switched on.
+create table if not exists public.game_config (
+  id int primary key default 1 check (id = 1),
+  heat_enabled boolean not null default false,
+  heat_started_at timestamptz,
+  heat_step_seconds int not null default 120,
+  heat_max int not null default 5
+);
+insert into public.game_config (id) values (1) on conflict (id) do nothing;
+alter table public.game_config enable row level security;
+drop policy if exists "config read" on public.game_config;
+create policy "config read" on public.game_config for select using (true);
+
+create or replace function public.current_heat() returns int
+language sql stable security definer set search_path = public as $$
+  select case
+    when not c.heat_enabled or c.heat_started_at is null then 1
+    else least(c.heat_max,
+               1 + floor(extract(epoch from now() - c.heat_started_at) / c.heat_step_seconds)::int)
+  end
+  from game_config c where c.id = 1;
+$$;
+
+-- Create or rename my player row (the only way clients write players).
+create or replace function public.set_handle(h text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'not signed in'; end if;
+  insert into players (id, handle) values (auth.uid(), left(trim(h), 24))
+    on conflict (id) do update set handle = excluded.handle;
+end $$;
 
 -- Matches are public (moves appear only after resolve) so the big screen can show a betrayal ticker.
 drop policy if exists "matches read" on public.matches;
@@ -88,6 +127,7 @@ begin
 
   select player_id into other from queue
    where player_id <> me
+     and joined_at > now() - interval '6 seconds'   -- skip ghosts who closed the tab
    order by joined_at
    for update skip locked
    limit 1;
@@ -99,7 +139,7 @@ begin
   end if;
 
   delete from queue where player_id in (me, other);
-  insert into matches (p1, p2) values (other, me) returning id into mid;
+  insert into matches (p1, p2, heat) values (other, me, current_heat()) returning id into mid;
   return mid;
 end $$;
 
@@ -128,6 +168,8 @@ begin
   elsif m1 = 'split' and m2 = 'steal' then a := 0; b := 5;
   else a := 1; b := 1;
   end if;
+  a := a * m.heat;
+  b := b * m.heat;
 
   update matches set status = 'done', p1_move = m1, p2_move = m2,
          p1_points = a, p2_points = b, resolved_at = now()
@@ -149,7 +191,7 @@ declare
   me uuid := auth.uid();
   m matches%rowtype;
 begin
-  select * into m from matches where id = mid;
+  select * into m from matches where id = mid for update;   -- serialize simultaneous moves
   if m.id is null or me not in (m.p1, m.p2) then raise exception 'not your match'; end if;
   if m.status <> 'open' then raise exception 'match already resolved'; end if;
   if mv not in ('split', 'steal') then raise exception 'bad move'; end if;
@@ -171,8 +213,47 @@ begin
   end if;
 end $$;
 
-grant execute on function public.join_queue(), public.leave_queue(),
+-- No stranger after ~5s? Play The House. It locks its move now (60% split).
+create or replace function public.play_house() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  house uuid := '00000000-0000-0000-0000-000000000001';
+  mid bigint;
+begin
+  if me is null then raise exception 'not signed in'; end if;
+  if not exists (select 1 from players where id = me) then raise exception 'pick a handle first'; end if;
+
+  for mid in select id from matches
+              where status = 'open' and (p1 = me or p2 = me) and deadline <= now()
+  loop
+    perform _resolve(mid);
+  end loop;
+  mid := null;
+
+  select id into mid from matches
+   where status = 'open' and (p1 = me or p2 = me) and deadline > now()
+   order by id desc limit 1;
+  if mid is not null then return mid; end if;
+
+  delete from queue where player_id = me;
+  insert into matches (p1, p2, heat) values (me, house, current_heat()) returning id into mid;
+  insert into moves (match_id, player_id, move)
+    values (mid, house, case when random() < 0.6 then 'split' else 'steal' end);
+  return mid;
+end $$;
+
+grant execute on function public.join_queue(), public.leave_queue(), public.play_house(),
+  public.set_handle(text), public.current_heat(),
   public.submit_move(bigint, text), public.expire_match(bigint) to anon, authenticated;
+
+-- Leaderboard without The House.
+create or replace view public.leaderboard as
+select id, handle, score, games from public.players
+where id <> '00000000-0000-0000-0000-000000000001'
+order by score desc, games asc
+limit 20;
+grant select on public.leaderboard to anon, authenticated;
 
 -- ---------- Views ----------
 
@@ -209,6 +290,9 @@ grant select on public.reputation, public.trust_meter to anon, authenticated;
 -- ---------- Realtime ----------
 do $$ begin
   alter publication supabase_realtime add table public.matches;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.game_config;
 exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.players;
