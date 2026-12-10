@@ -73,6 +73,14 @@ begin
   if me is null then raise exception 'not signed in'; end if;
   if not exists (select 1 from players where id = me) then raise exception 'pick a handle first'; end if;
 
+  -- Settle my own stale matches first so nobody holds two open matches.
+  for mid in select id from matches
+              where status = 'open' and (p1 = me or p2 = me) and deadline <= now()
+  loop
+    perform _resolve(mid);
+  end loop;
+  mid := null;
+
   select id into mid from matches
    where status = 'open' and (p1 = me or p2 = me) and deadline > now()
    order by id desc limit 1;
