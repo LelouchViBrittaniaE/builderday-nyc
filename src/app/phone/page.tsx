@@ -10,6 +10,7 @@ import { useState } from "react";
 
 const W = 390;
 const H = 844;
+const STATUS = 54; // iPhone status bar + notch area
 
 function Phone({ src, label }: { src: string; label: string }) {
   return (
@@ -39,13 +40,33 @@ function Phone({ src, label }: { src: string; label: string }) {
             zIndex: 2,
           }}
         />
-        <iframe
-          src={src}
-          title={label}
-          width={W}
-          height={H}
-          style={{ border: 0, borderRadius: 52, background: "#000", display: "block" }}
-        />
+        <div style={{ width: W, height: H, borderRadius: 52, overflow: "hidden", background: "#000", display: "flex", flexDirection: "column" }}>
+          {/* Status bar: on a real iPhone the page starts below it. */}
+          <div
+            aria-hidden
+            style={{
+              height: STATUS,
+              flex: "0 0 auto",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "8px 34px 0",
+              fontSize: 15,
+              fontWeight: 600,
+              color: "#fff",
+            }}
+          >
+            <span>7:05</span>
+            <span style={{ letterSpacing: 2, fontSize: 12 }}>▂▄▆ ◉ ▭</span>
+          </div>
+          <iframe
+            src={src}
+            title={label}
+            width={W}
+            height={H - STATUS}
+            style={{ border: 0, background: "#000", display: "block", flex: "1 1 auto" }}
+          />
+        </div>
       </div>
       <figcaption style={{ color: "#a1a1aa", fontSize: 14, fontFamily: "system-ui, sans-serif" }}>{label}</figcaption>
     </figure>
