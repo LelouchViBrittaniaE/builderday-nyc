@@ -14,8 +14,10 @@ create table if not exists public.players (
 
 create table if not exists public.queue (
   player_id uuid primary key references public.players(id) on delete cascade,
-  joined_at timestamptz not null default now()
+  joined_at timestamptz not null default now(),   -- when I started waiting (House gate)
+  last_seen timestamptz not null default now()    -- heartbeat (ghost filter)
 );
+alter table public.queue add column if not exists last_seen timestamptz not null default now();
 
 create table if not exists public.matches (
   id bigint generated always as identity primary key,
@@ -125,16 +127,21 @@ begin
    order by id desc limit 1;
   if mid is not null then return mid; end if;
 
+  -- C4: at most one new match every 5 seconds per player.
+  if exists (select 1 from matches where (p1 = me or p2 = me) and created_at > now() - interval '5 seconds') then
+    return null;
+  end if;
+
   select player_id into other from queue
    where player_id <> me
-     and joined_at > now() - interval '6 seconds'   -- skip ghosts who closed the tab
+     and last_seen > now() - interval '6 seconds'   -- skip ghosts who closed the tab
    order by joined_at
    for update skip locked
    limit 1;
 
   if other is null then
     insert into queue (player_id) values (me)
-      on conflict (player_id) do update set joined_at = now();
+      on conflict (player_id) do update set last_seen = now();
     return null;
   end if;
 
@@ -160,8 +167,22 @@ begin
 
   select move into m1 from moves where match_id = mid and player_id = m.p1;
   select move into m2 from moves where match_id = mid and player_id = m.p2;
-  m1 := coalesce(m1, 'split');
-  m2 := coalesce(m2, 'split');
+
+  -- C2: a no-show scores 0 and its reputation is untouched; the chooser gets 3 either way.
+  if m1 is null or m2 is null then
+    a := case when m1 is null then 0 else 3 end * m.heat;
+    b := case when m2 is null then 0 else 3 end * m.heat;
+    update matches set status = 'done', p1_move = m1, p2_move = m2,
+           p1_points = a, p2_points = b, resolved_at = now()
+     where id = mid;
+    if m1 is not null then
+      update players set score = score + a where id = m.p1;
+    end if;
+    if m2 is not null then
+      update players set score = score + b where id = m.p2;
+    end if;
+    return;
+  end if;
 
   if m1 = 'split' and m2 = 'split' then a := 3; b := 3;
   elsif m1 = 'steal' and m2 = 'split' then a := 5; b := 0;
@@ -213,13 +234,14 @@ begin
   end if;
 end $$;
 
--- No stranger after ~5s? Play The House. It locks its move now (60% split).
+-- No stranger after 4s in the queue? Play The House (tit-for-tat). It locks its move now.
 create or replace function public.play_house() returns bigint
 language plpgsql security definer set search_path = public as $$
 declare
   me uuid := auth.uid();
   house uuid := '00000000-0000-0000-0000-000000000001';
   mid bigint;
+  last_mv text;
 begin
   if me is null then raise exception 'not signed in'; end if;
   if not exists (select 1 from players where id = me) then raise exception 'pick a handle first'; end if;
@@ -236,10 +258,23 @@ begin
    order by id desc limit 1;
   if mid is not null then return mid; end if;
 
+  -- C3: only after 4 real seconds waiting in the queue.
+  if not exists (select 1 from queue where player_id = me and joined_at <= now() - interval '4 seconds') then
+    raise exception 'keep looking for a stranger a few more seconds';
+  end if;
+  -- C4: at most one new match every 5 seconds per player.
+  if exists (select 1 from matches where (p1 = me or p2 = me) and created_at > now() - interval '5 seconds') then
+    raise exception 'slow down';
+  end if;
+
+  -- C3: tit-for-tat House — split first, then copy your last move against the House.
+  select p1_move into last_mv from matches
+   where p1 = me and p2 = house and status = 'done' and p1_move is not null
+   order by resolved_at desc limit 1;
+
   delete from queue where player_id = me;
   insert into matches (p1, p2, heat) values (me, house, current_heat()) returning id into mid;
-  insert into moves (match_id, player_id, move)
-    values (mid, house, case when random() < 0.6 then 'split' else 'steal' end);
+  insert into moves (match_id, player_id, move) values (mid, house, coalesce(last_mv, 'split'));
   return mid;
 end $$;
 
@@ -252,7 +287,7 @@ create or replace view public.leaderboard as
 select id, handle, score, games from public.players
 where id <> '00000000-0000-0000-0000-000000000001'
 order by score desc, games asc
-limit 20;
+limit 10;
 grant select on public.leaderboard to anon, authenticated;
 
 -- ---------- Views ----------
@@ -269,6 +304,7 @@ select p.id, p.handle, p.score, p.games,
                   mm.resolved_at as at
            from matches mm
            where mm.status = 'done' and p.id in (mm.p1, mm.p2)
+             and (case when mm.p1 = p.id then mm.p1_move else mm.p2_move end) is not null
            order by mm.resolved_at desc limit 5
          ) r
        ), '') as last5
@@ -279,11 +315,11 @@ create or replace view public.trust_meter as
 select count(*)::int as moves_60s,
        case when count(*) = 0 then null
             else round(100.0 * sum((mv = 'split')::int) / count(*))::int end as split_pct
-from (
+from (select mv from (
   select p1_move as mv from matches where status = 'done' and resolved_at > now() - interval '60 seconds'
   union all
   select p2_move from matches where status = 'done' and resolved_at > now() - interval '60 seconds'
-) t;
+) u where mv is not null) t;
 
 grant select on public.reputation, public.trust_meter to anon, authenticated;
 
