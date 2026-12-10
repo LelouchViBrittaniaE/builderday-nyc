@@ -5,6 +5,8 @@
 --  3. C4: at most one new match every 5 seconds per player (join_queue and play_house).
 --  4. C3: The House plays tit-for-tat (split first, then copies your last move vs the House).
 
+alter table public.matches add column if not exists heat int not null default 1;
+
 alter table public.queue add column if not exists last_seen timestamptz not null default now();
 
 -- House rounds snapshot 1x for both sides.

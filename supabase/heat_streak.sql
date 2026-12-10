@@ -6,6 +6,8 @@
 --   No-show      : chooser 3 x heat (heat unchanged, move counts in record); no-show 0, record untouched.
 -- The old room-wide clock heat (game_config / matches.heat) is no longer used for scoring.
 
+alter table public.matches add column if not exists heat int not null default 1;
+
 alter table public.players add column if not exists heat int not null default 1
   check (heat between 1 and 5);
 alter table public.matches add column if not exists p1_heat int not null default 1;
