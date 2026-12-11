@@ -28,6 +28,8 @@ type OpenRoom = {
   last_active: string | null;
 };
 
+type Sheet = "create" | "join" | null;
+
 const NOT_ON = "Rooms are not switched on yet. Try again in a minute.";
 
 function friendly(msg: string): string {
@@ -44,7 +46,16 @@ function errorMessage(err: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isRoomId(v: unknown): v is string {
+  return typeof v === "string" && UUID_RE.test(v.trim());
+}
+
+type JoinFail = { msg: string; needsPass: boolean };
+
 function goToRoom(id: string, code: string) {
+  if (!isRoomId(id)) return; // never redirect to a URL with "null"/"undefined"
   // Keep the ?seat=N test identity (see src/lib/supabase.ts) across the redirect.
   const seat = new URLSearchParams(window.location.search).get("seat");
   const seatPart = seat && /^[0-9]{1,2}$/.test(seat) ? `&seat=${seat}` : "";
@@ -77,23 +88,31 @@ export default function RoomsPage() {
   const [newPass, setNewPass] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
 
-  // Join from list
-  const [openPrivate, setOpenPrivate] = useState<string | null>(null);
-  const [listPass, setListPass] = useState("");
+  // Join from list (public games only; private games open the join sheet)
   const [listError, setListError] = useState<{ id: string; msg: string } | null>(null);
 
-  // Have a code?
+  // Join with code
   const [codeInput, setCodeInput] = useState("");
   const [codePass, setCodePass] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [passError, setPassError] = useState<string | null>(null);
+
+  // Sheets: one open at a time.
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [focusPass, setFocusPass] = useState(false);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const createBtnRef = useRef<HTMLButtonElement | null>(null);
+  const joinBtnRef = useRef<HTMLButtonElement | null>(null);
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const codeRef = useRef<HTMLInputElement | null>(null);
+  const codePassRef = useRef<HTMLInputElement | null>(null);
 
   // Invite link: /rooms?code=ABCD
   const [invite, setInvite] = useState<string | null>(null);
-  const codeFormRef = useRef<HTMLFormElement | null>(null);
-  const codePassRef = useRef<HTMLInputElement | null>(null);
-  const codeJoinRef = useRef<HTMLButtonElement | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const inviteJoinRef = useRef<HTMLButtonElement | null>(null);
-  const inviteFocused = useRef(false);
+  const inviteHandled = useRef(false);
 
   const signInRequest = useRef<Promise<string> | null>(null);
 
@@ -200,34 +219,81 @@ export default function RoomsPage() {
   const invitePublic = Boolean(inviteRoom && !inviteRoom.is_private);
   const inviteMissing = Boolean(invite && rooms !== null && !inviteRoom);
 
-  // Bring the invited player to the code form; focus once the room list tells us public/private.
-  useEffect(() => {
-    if (!invite) return;
-    codeFormRef.current?.scrollIntoView({ block: "center" });
-  }, [invite]);
+  const openSheet = useCallback(
+    (kind: "create" | "join", opts?: { code?: string; pass?: boolean; from?: HTMLElement | null }) => {
+      returnFocus.current =
+        opts?.from ?? (kind === "create" ? createBtnRef.current : joinBtnRef.current);
+      if (kind === "join") {
+        if (opts?.code !== undefined) {
+          setCodeInput(opts.code);
+          setCodePass("");
+        }
+        setCodeError(null);
+        setPassError(null);
+      } else {
+        setCreateError(null);
+      }
+      setFocusPass(Boolean(opts?.pass));
+      setSheet(kind);
+    },
+    [],
+  );
 
-  useEffect(() => {
-    if (!invite || inviteFocused.current) return;
-    if (rooms === null && !roomsOff) return;
-    inviteFocused.current = true;
-    const target = invitePublic ? inviteJoinRef.current ?? codeJoinRef.current : codePassRef.current;
-    target?.focus({ preventScroll: true });
-    codeFormRef.current?.scrollIntoView({ block: "center" });
-  }, [invite, rooms, roomsOff, invitePublic]);
+  const closeSheet = useCallback(() => {
+    setSheet(null);
+    const back = returnFocus.current;
+    returnFocus.current = null;
+    window.setTimeout(() => back?.focus(), 0);
+  }, []);
 
-  async function joinInvite() {
-    if (!ready || !invite) return;
-    setBusy(true);
-    setCodeError(null);
-    try {
-      const msg = await joinRoom(invite, null);
-      if (msg) setCodeError(msg);
-    } catch (err) {
-      setCodeError(errorMessage(err));
-    } finally {
-      setBusy(false);
+  // Focus the first field (or the passcode when the code is already filled) when a sheet opens.
+  useEffect(() => {
+    if (!sheet) return;
+    const target =
+      sheet === "create" ? nameRef.current : focusPass ? codePassRef.current : codeRef.current;
+    target?.focus();
+  }, [sheet, focusPass]);
+
+  // Escape closes; Tab stays inside the sheet.
+  useEffect(() => {
+    if (!sheet) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSheet();
+        return;
+      }
+      if (e.key !== "Tab" || !sheetRef.current) return;
+      const items = Array.from(
+        sheetRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])"),
+      );
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
-  }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheet, closeSheet]);
+
+  // Invite: once the list has loaded, a public game gets the big Join button; anything else opens
+  // the join sheet with the code filled in. Never joins without a tap.
+  useEffect(() => {
+    if (!invite || inviteHandled.current) return;
+    if (rooms === null && !roomsOff) return;
+    inviteHandled.current = true;
+    if (invitePublic) {
+      inviteJoinRef.current?.focus();
+      return;
+    }
+    openSheet("join", { code: invite, pass: true, from: joinBtnRef.current });
+  }, [invite, rooms, roomsOff, invitePublic, openSheet]);
 
   async function createRoom(e: FormEvent) {
     e.preventDefault();
@@ -253,8 +319,8 @@ export default function RoomsPage() {
       }
       const found = await client.from("open_rooms").select("id").eq("code", code).maybeSingle();
       const id = (found.data as { id?: string } | null)?.id;
-      if (found.error || !id) {
-        setCreateError(`Game ${code} was made but could not be opened. Use "Have a code?" below.`);
+      if (found.error || !isRoomId(id)) {
+        setCreateError(`Game created with code ${code}, but it could not be opened. Tap it in the list.`);
         return;
       }
       goToRoom(id, code);
@@ -265,47 +331,59 @@ export default function RoomsPage() {
     }
   }
 
-  async function joinRoom(code: string, passcode: string | null): Promise<string | null> {
+  // join_room returns the room uuid on success, NULL (no error) for a wrong or missing passcode,
+  // and raises for "no room with that code" / "too many tries".
+  async function joinRoom(code: string, passcode: string | null): Promise<JoinFail | null> {
     const client = supabase;
-    if (!client) return "Game is not connected.";
+    if (!client) return { msg: "Game is not connected.", needsPass: false };
     const args: { p_code: string; p_passcode?: string } = { p_code: code.trim().toUpperCase() };
-    if (passcode !== null && passcode !== "") args.p_passcode = passcode;
+    const sentPass = passcode !== null && passcode !== "";
+    if (sentPass) args.p_passcode = passcode;
     const { data, error } = await client.rpc("join_room", args);
-    if (error) return errorMessage(error);
-    if (typeof data !== "string" || !data) return "Could not join that game. Try again.";
-    goToRoom(data, args.p_code);
+    if (error) return { msg: errorMessage(error), needsPass: false };
+    if (!isRoomId(data)) {
+      return {
+        msg: sentPass ? "Wrong passcode. Try again." : "This game needs a passcode.",
+        needsPass: true,
+      };
+    }
+    goToRoom(data.trim(), args.p_code);
     return null;
   }
 
-  async function tapRoom(room: OpenRoom) {
-    if (!ready) return;
-    if (room.is_private && openPrivate !== room.id) {
-      setOpenPrivate(room.id);
-      setListPass("");
-      setListError(null);
-      return;
-    }
-    if (room.is_private) return; // passcode form handles submit
+  // A join without a passcode came back empty: open the join sheet on the passcode field.
+  function askForPasscode(code: string, msg: string, from: HTMLElement | null) {
+    openSheet("join", { code: code.toUpperCase(), pass: true, from });
+    setPassError(msg);
+  }
+
+  async function joinInvite() {
+    if (!ready || !invite) return;
     setBusy(true);
-    setListError(null);
+    setInviteError(null);
     try {
-      const msg = await joinRoom(room.code, null);
-      if (msg) setListError({ id: room.id, msg });
+      const fail = await joinRoom(invite, null);
+      if (fail?.needsPass) askForPasscode(invite, fail.msg, inviteJoinRef.current);
+      else if (fail) setInviteError(fail.msg);
     } catch (err) {
-      setListError({ id: room.id, msg: errorMessage(err) });
+      setInviteError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   }
 
-  async function submitPrivate(e: FormEvent, room: OpenRoom) {
-    e.preventDefault();
+  async function tapRoom(room: OpenRoom, el: HTMLElement) {
     if (!ready) return;
+    if (room.is_private) {
+      openSheet("join", { code: room.code.toUpperCase(), pass: true, from: el });
+      return;
+    }
     setBusy(true);
     setListError(null);
     try {
-      const msg = await joinRoom(room.code, listPass);
-      if (msg) setListError({ id: room.id, msg });
+      const fail = await joinRoom(room.code, null);
+      if (fail?.needsPass) askForPasscode(room.code, fail.msg, el);
+      else if (fail) setListError({ id: room.id, msg: fail.msg });
     } catch (err) {
       setListError({ id: room.id, msg: errorMessage(err) });
     } finally {
@@ -317,14 +395,20 @@ export default function RoomsPage() {
     e.preventDefault();
     if (!ready) return;
     if (!codeInput.trim()) {
-      setCodeError("Type the 4-letter code.");
+      setCodeError("Type the game code.");
       return;
     }
     setBusy(true);
     setCodeError(null);
+    setPassError(null);
     try {
-      const msg = await joinRoom(codeInput, codePass);
-      if (msg) setCodeError(msg);
+      const fail = await joinRoom(codeInput, codePass);
+      if (fail?.needsPass) {
+        setPassError(fail.msg);
+        codePassRef.current?.focus();
+      } else if (fail) {
+        setCodeError(fail.msg);
+      }
     } catch (err) {
       setCodeError(errorMessage(err));
     } finally {
@@ -333,7 +417,7 @@ export default function RoomsPage() {
   }
 
   return (
-    <main className="phone-shell">
+    <main className={`phone-shell ${styles.shell}`}>
       <header className="app-header">
         <Link className="wordmark" href="/" aria-label="Split or Steal home">
           SPLIT <span>/</span> STEAL
@@ -342,203 +426,244 @@ export default function RoomsPage() {
       </header>
 
       <section className={`screen ${styles.page}`}>
-        <Link href="/" className={styles.homeLink}>
-          ← Home
-        </Link>
-        <p className="eyebrow accent-text">PRIVATE GAMES</p>
+        <div className={styles.topRow}>
+          <Link href="/" className={styles.homeLink}>
+            ← Home
+          </Link>
+          {supabaseConfigured && supabase && (
+            <p className={styles.who}>
+              {handle ? `You are @${handle.replace(/^@+/, "")}` : authError ? "" : "Signing you in…"}
+            </p>
+          )}
+        </div>
         <h1 className={styles.title}>Rooms</h1>
 
         {!supabaseConfigured || !supabase ? (
-          <p className="error-message">
-            The game is not connected yet. Try again in a minute.
-          </p>
+          <p className="error-message">The game is not connected yet. Try again in a minute.</p>
         ) : (
           <>
-            <p className="intro-copy">
-              {handle ? `You are @${handle.replace(/^@+/, "")}` : authError ? "" : "Signing you in…"}
-            </p>
-            {authError && <p className="error-message">{authError}</p>}
+            {authError && <p className={`error-message ${styles.tightError}`}>{authError}</p>}
 
-            {/* Open games */}
-            <div className={styles.block}>
-              <div className="section-heading">
-                <h2>OPEN GAMES</h2>
-              </div>
-              {roomsOff ? (
-                <p className="error-message">{NOT_ON}</p>
-              ) : rooms === null ? (
-                <p className="empty-state">Loading games…</p>
-              ) : rooms.length === 0 ? (
-                <p className="empty-state">No games yet. Start one.</p>
-              ) : (
-                <ul className={styles.roomList}>
-                  {rooms.map((room) => (
-                    <li key={room.id} className={styles.roomItem}>
-                      <button
-                        type="button"
-                        className={styles.roomButton}
-                        onClick={() => void tapRoom(room)}
-                        disabled={!ready}
-                        aria-expanded={room.is_private ? openPrivate === room.id : undefined}
-                      >
-                        <span className={styles.roomMain}>
-                          <span className={styles.roomName}>
-                            {room.is_private && (
-                              <span className={styles.lock} aria-label="Private game" role="img">
-                                🔒
+            <div className={styles.body}>
+              {/* Open games: scrolls inside its own box */}
+              <div className={styles.listBox}>
+                <div className="section-heading">
+                  <h2 id="open-games-heading">OPEN GAMES</h2>
+                </div>
+                <div className={styles.listScroll} role="region" aria-labelledby="open-games-heading">
+                  {roomsOff ? (
+                    <p className={`error-message ${styles.tightError}`}>{NOT_ON}</p>
+                  ) : rooms === null ? (
+                    <p className="empty-state">Loading games…</p>
+                  ) : rooms.length === 0 ? (
+                    <p className="empty-state">No games yet. Start one.</p>
+                  ) : (
+                    <ul className={styles.roomList}>
+                      {rooms.map((room) => (
+                        <li key={room.id} className={styles.roomItem}>
+                          <button
+                            type="button"
+                            className={styles.roomButton}
+                            onClick={(e) => void tapRoom(room, e.currentTarget)}
+                            disabled={!ready}
+                            aria-haspopup={room.is_private ? "dialog" : undefined}
+                          >
+                            <span className={styles.roomMain}>
+                              <span className={styles.roomName}>
+                                {room.is_private && (
+                                  <span className={styles.lock} aria-label="Private game" role="img">
+                                    🔒
+                                  </span>
+                                )}
+                                {room.name || room.code}
                               </span>
-                            )}
-                            {room.name || room.code}
-                          </span>
-                          <span className={styles.roomMeta}>
-                            {room.members ?? 0} in room · {room.waiting ?? 0} waiting
-                          </span>
-                        </span>
-                        <span className={styles.roomCode}>{room.code}</span>
-                      </button>
-                      {room.is_private && openPrivate === room.id && (
-                        <form className={styles.inlineForm} onSubmit={(e) => void submitPrivate(e, room)}>
-                          <label className={styles.label} htmlFor={`pass-${room.id}`}>
-                            Passcode for {room.code}
-                          </label>
-                          <input
-                            id={`pass-${room.id}`}
-                            className={styles.input}
-                            type="password"
-                            autoComplete="off"
-                            value={listPass}
-                            onChange={(e) => setListPass(e.target.value)}
-                            maxLength={32}
-                            autoFocus
-                          />
-                          <button type="submit" className="primary-button" disabled={!ready}>
-                            Join {room.code} <span>→</span>
+                              <span className={styles.roomMeta}>
+                                {room.members ?? 0} in room · {room.waiting ?? 0} waiting
+                              </span>
+                            </span>
+                            <span className={styles.roomCode}>{room.code}</span>
                           </button>
-                        </form>
-                      )}
-                      {listError?.id === room.id && (
-                        <p className="error-message" role="alert">
-                          {listError.msg}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
+                          {listError?.id === room.id && (
+                            <p className={`error-message ${styles.tightError}`} role="alert">
+                              {listError.msg}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className={styles.actions}>
+                {invite && (
+                  <div className={styles.invite}>
+                    <p className={styles.inviteLine}>You were invited to game {invite}.</p>
+                    {invitePublic && (
+                      <>
+                        <button
+                          ref={inviteJoinRef}
+                          type="button"
+                          className={`primary-button ${styles.bigJoin}`}
+                          onClick={() => void joinInvite()}
+                          disabled={!ready}
+                        >
+                          Join {invite} <span>→</span>
+                        </button>
+                        {inviteError && (
+                          <p className={`error-message ${styles.tightError}`} role="alert">
+                            {inviteError}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                <div className={styles.actionRow}>
+                  <button
+                    ref={createBtnRef}
+                    type="button"
+                    className={`primary-button ${styles.actionButton}`}
+                    onClick={() => openSheet("create", { from: createBtnRef.current })}
+                    aria-haspopup="dialog"
+                  >
+                    Create game
+                  </button>
+                  <button
+                    ref={joinBtnRef}
+                    type="button"
+                    className={`${styles.actionButton} ${styles.secondaryButton}`}
+                    onClick={() => openSheet("join", { from: joinBtnRef.current })}
+                    aria-haspopup="dialog"
+                  >
+                    Join with code
+                  </button>
+                </div>
+              </div>
             </div>
 
-            {/* Create */}
-            <form className={styles.block} onSubmit={(e) => void createRoom(e)}>
-              <div className="section-heading">
-                <h2>CREATE A GAME</h2>
-              </div>
-              <label className={styles.label} htmlFor="room-name">
-                Name (optional)
-              </label>
-              <input
-                id="room-name"
-                className={styles.input}
-                type="text"
-                maxLength={40}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Friday crew"
-              />
-              <label className={styles.label} htmlFor="room-pass">
-                Passcode (optional)
-              </label>
-              <input
-                id="room-pass"
-                className={styles.input}
-                type="text"
-                autoComplete="off"
-                maxLength={32}
-                value={newPass}
-                onChange={(e) => setNewPass(e.target.value)}
-                aria-describedby="room-pass-hint"
-              />
-              <p id="room-pass-hint" className={styles.hint}>
-                Leave empty for a public game. Otherwise 4 to 32 characters.
-              </p>
-              <button type="submit" className="primary-button" disabled={!ready}>
-                Create game <span>→</span>
-              </button>
-              {createError && (
-                <p className="error-message" role="alert">
-                  {createError}
-                </p>
-              )}
-            </form>
-
-            {/* Have a code? */}
-            {invite && (
-              <p className={styles.inviteLine}>You were invited to game {invite}.</p>
-            )}
-            <form
-              ref={codeFormRef}
-              className={`${styles.block} ${invite ? styles.inviteBlock : ""}`}
-              onSubmit={(e) => void submitCode(e)}
-            >
-              <div className="section-heading">
-                <h2>HAVE A CODE?</h2>
-              </div>
-              {invite && invitePublic && (
-                <button
-                  ref={inviteJoinRef}
-                  type="button"
-                  className={`primary-button ${styles.bigJoin}`}
-                  onClick={() => void joinInvite()}
-                  disabled={!ready}
+            {sheet && (
+              <div className={styles.overlay} onClick={closeSheet}>
+                <div
+                  ref={sheetRef}
+                  className={styles.sheet}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="sheet-title"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  Join {invite} <span>→</span>
-                </button>
-              )}
-              <label className={styles.label} htmlFor="join-code">
-                Game code
-              </label>
-              <input
-                id="join-code"
-                className={`${styles.input} ${styles.codeInput}`}
-                type="text"
-                autoComplete="off"
-                autoCapitalize="characters"
-                maxLength={8}
-                value={codeInput}
-                onChange={(e) => setCodeInput(cleanCode(e.target.value))}
-                placeholder="ABCD"
-              />
-              <label className={styles.label} htmlFor="join-pass">
-                Passcode (if it has one)
-              </label>
-              <input
-                id="join-pass"
-                ref={codePassRef}
-                className={styles.input}
-                type="password"
-                autoComplete="off"
-                maxLength={32}
-                value={codePass}
-                onChange={(e) => setCodePass(e.target.value)}
-              />
-              <button ref={codeJoinRef} type="submit" className="primary-button" disabled={!ready}>
-                Join game <span>→</span>
-              </button>
-              {inviteMissing && codeInput === invite && (
-                <p className="error-message" role="alert">
-                  No game with code {invite}. Check the code or start your own.
-                </p>
-              )}
-              {codeError && (
-                <p className="error-message" role="alert">
-                  {codeError}
-                </p>
-              )}
-            </form>
+                  <div className={styles.sheetHead}>
+                    <h2 id="sheet-title" className={styles.sheetTitle}>
+                      {sheet === "create" ? "CREATE A GAME" : "JOIN WITH CODE"}
+                    </h2>
+                    <button type="button" className={styles.closeButton} onClick={closeSheet}>
+                      Close <span aria-hidden="true">✕</span>
+                    </button>
+                  </div>
+
+                  {sheet === "create" ? (
+                    <form className={styles.form} onSubmit={(e) => void createRoom(e)}>
+                      <label className={styles.label} htmlFor="room-name">
+                        Name (optional)
+                      </label>
+                      <input
+                        ref={nameRef}
+                        id="room-name"
+                        className={styles.input}
+                        type="text"
+                        maxLength={40}
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder="Friday crew"
+                      />
+                      <label className={styles.label} htmlFor="room-pass">
+                        Passcode (optional)
+                      </label>
+                      <input
+                        id="room-pass"
+                        className={styles.input}
+                        type="text"
+                        autoComplete="off"
+                        maxLength={32}
+                        value={newPass}
+                        onChange={(e) => setNewPass(e.target.value)}
+                        aria-describedby="room-pass-hint"
+                      />
+                      <p id="room-pass-hint" className={styles.hint}>
+                        Leave empty for a public game. Otherwise 4 to 32 characters.
+                      </p>
+                      <button type="submit" className="primary-button" disabled={!ready}>
+                        Create game <span>→</span>
+                      </button>
+                      {createError && (
+                        <p className={`error-message ${styles.tightError}`} role="alert">
+                          {createError}
+                        </p>
+                      )}
+                    </form>
+                  ) : (
+                    <form className={styles.form} onSubmit={(e) => void submitCode(e)}>
+                      {invite && codeInput === invite && (
+                        <p className={styles.inviteLine}>You were invited to game {invite}.</p>
+                      )}
+                      <label className={styles.label} htmlFor="join-code">
+                        Game code
+                      </label>
+                      <input
+                        ref={codeRef}
+                        id="join-code"
+                        className={`${styles.input} ${styles.codeInput}`}
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        maxLength={8}
+                        value={codeInput}
+                        onChange={(e) => setCodeInput(cleanCode(e.target.value))}
+                        placeholder="ABCD"
+                      />
+                      <label className={styles.label} htmlFor="join-pass">
+                        Passcode (if it has one)
+                      </label>
+                      <input
+                        id="join-pass"
+                        ref={codePassRef}
+                        className={styles.input}
+                        type="password"
+                        autoComplete="off"
+                        maxLength={32}
+                        value={codePass}
+                        onChange={(e) => setCodePass(e.target.value)}
+                        aria-describedby={passError ? "join-pass-error" : undefined}
+                      />
+                      {passError && (
+                        <p id="join-pass-error" className={`error-message ${styles.tightError}`} role="alert">
+                          {passError}
+                        </p>
+                      )}
+                      <button type="submit" className="primary-button" disabled={!ready}>
+                        Join game <span>→</span>
+                      </button>
+                      {inviteMissing && codeInput === invite && (
+                        <p className={`error-message ${styles.tightError}`} role="alert">
+                          No game with code {invite}. Check the code or start your own.
+                        </p>
+                      )}
+                      {codeError && (
+                        <p className={`error-message ${styles.tightError}`} role="alert">
+                          {codeError}
+                        </p>
+                      )}
+                    </form>
+                  )}
+                </div>
+              </div>
+            )}
           </>
         )}
       </section>
 
-      <footer className="app-footer">SMALL CHOICES. SHARED CONSEQUENCES.</footer>
+      <footer className={`app-footer ${styles.footer}`}>SMALL CHOICES. SHARED CONSEQUENCES.</footer>
     </main>
   );
 }
