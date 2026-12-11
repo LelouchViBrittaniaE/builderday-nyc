@@ -780,3 +780,10 @@ h1 {
   cursor: pointer;
 }
 .exit-button:hover { opacity: 1; text-decoration: underline; }
+
+/* Short phones (iPhone SE, 667px): keep the waiting screen on one screen. */
+@media (max-height: 700px) {
+  .waiting-screen { min-height: 0; padding-bottom: 16px; }
+  .waiting-mark { margin: 18px 0 14px; }
+  .waiting-mark span { width: 66px; height: 84px; font-size: 38px; }
+}
