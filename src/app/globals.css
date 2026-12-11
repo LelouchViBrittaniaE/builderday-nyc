@@ -115,6 +115,7 @@ a {
 .home-actions .primary-button,
 .rooms-link {
   flex: 1;
+  justify-content: center;
   text-align: center;
   text-decoration: none;
 }
@@ -296,6 +297,7 @@ h1 {
   min-height: 54px;
   padding: 15px 19px;
   border: 1px solid var(--accent);
+  border-radius: 12px;
   background: var(--accent);
   color: #151a0d;
   font-size: 15px;
