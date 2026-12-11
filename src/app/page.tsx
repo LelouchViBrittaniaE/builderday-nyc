@@ -440,6 +440,39 @@ export default function Home() {
     };
   }, [userId, phase, savedHandle]);
 
+  // Re-read the player's own score/heat whenever the home screen is shown again
+  // (e.g. "← Home" after a round) and when the tab regains focus/visibility, so
+  // the home line never shows a stale score. No polling.
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !userId || !savedHandle || phase !== "entry") return;
+    let active = true;
+    const refresh = async () => {
+      const { data } = await client
+        .from("reputation")
+        .select("score,heat")
+        .eq("id", userId)
+        .maybeSingle();
+      if (!active || !data) return;
+      const row = data as { score?: number; heat?: number };
+      setHomeStats({
+        score: typeof row.score === "number" ? row.score : 0,
+        heat: typeof row.heat === "number" ? row.heat : 1,
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    void refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [userId, savedHandle, phase]);
+
   useEffect(() => {
     const client = supabase;
     if (!client || !userId) return;
