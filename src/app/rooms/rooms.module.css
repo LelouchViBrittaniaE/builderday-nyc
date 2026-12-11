@@ -1,0 +1,158 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.homeLink {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 44px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.homeLink:hover,
+.homeLink:focus-visible {
+  color: var(--accent);
+}
+
+.title {
+  margin-top: 8px;
+}
+
+.block {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 30px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+
+.roomList {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.roomItem {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.roomButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.roomButton:hover:not(:disabled),
+.roomButton:focus-visible {
+  border-color: var(--accent);
+}
+
+.roomButton:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.roomMain {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.roomName {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lock {
+  margin-right: 6px;
+  font-size: 13px;
+}
+
+.roomMeta {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.roomCode {
+  flex-shrink: 0;
+  border: 1px solid #555b4b;
+  border-radius: 5px;
+  padding: 5px 8px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.inlineForm {
+  display: grid;
+  gap: 10px;
+  padding: 0 4px;
+}
+
+.label {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  min-height: 50px;
+  padding: 12px 16px;
+  border: 1px solid #3a3d40;
+  border-radius: 12px;
+  background: #0c0d0e;
+  color: var(--foreground);
+  font-size: 16px;
+}
+
+.input::placeholder {
+  color: #686c70;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.codeInput {
+  font-family: var(--font-mono);
+  letter-spacing: 4px;
+  text-transform: uppercase;
+}
+
+.hint {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
