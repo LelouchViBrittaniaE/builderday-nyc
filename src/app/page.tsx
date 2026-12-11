@@ -622,16 +622,16 @@ export default function Home() {
   let resultCopy = "No completed outcome was recorded.";
 
   if (myMove === "split" && opponentMove === "split") {
-    resultTitle = "A little trust. Less mess.";
+    resultTitle = "You both chipped in.";
     resultCopy = `You and ${atHandle(opponentHandle)} share ${chore}.`;
   } else if (myMove === "steal" && opponentMove === "split") {
-    resultTitle = "You got away with it.";
-    resultCopy = `${atHandle(opponentHandle)} does ${chore}. You walk free.`;
+    resultTitle = "You bailed.";
+    resultCopy = `${atHandle(opponentHandle)} does ${chore}. You walk.`;
   } else if (myMove === "split" && opponentMove === "steal") {
-    resultTitle = "That’s cold.";
-    resultCopy = `${atHandle(opponentHandle)} stuck you with ${chore}.`;
+    resultTitle = "They bailed.";
+    resultCopy = `You chipped in. ${atHandle(opponentHandle)} bailed. You do ${chore}.`;
   } else if (myMove === "steal" && opponentMove === "steal") {
-    resultTitle = "A mess of your own making.";
+    resultTitle = "You both bailed.";
     resultCopy = `Nobody did ${chore}. The pile grows.`;
   } else if (isFinished && myMove && !opponentMove) {
     resultTitle = "They froze.";
@@ -668,21 +668,21 @@ export default function Home() {
             <div className="rule-row">
               <span className="rule-symbol split-text">S / S</span>
               <div>
-                <strong>Both split</strong>
-                <p>Share the chore. Everyone does their part.</p>
+                <strong>Both chip in</strong>
+                <p>You share the chore.</p>
               </div>
             </div>
             <div className="rule-row">
               <span className="rule-symbol steal-text">S / X</span>
               <div>
-                <strong>One steals</strong>
-                <p>The splitter does it all. The thief walks.</p>
+                <strong>One bails</strong>
+                <p>The other person does it. You walk.</p>
               </div>
             </div>
             <div className="rule-row">
               <span className="rule-symbol muted-text">X / X</span>
               <div>
-                <strong>Both steal</strong>
+                <strong>Both bail</strong>
                 <p>Nobody does it. The pile grows.</p>
               </div>
             </div>
@@ -812,11 +812,11 @@ export default function Home() {
             <>
               <div className="revealed-moves">
                 <span>
-                  You <strong>{myMove?.toUpperCase() ?? "NO MOVE"}</strong>
+                  You <strong>{myMove === "split" ? "CHIP IN" : myMove === "steal" ? "BAIL" : "NO MOVE"}</strong>
                 </span>
                 <span>
                   Them{" "}
-                  <strong>{opponentMove?.toUpperCase() ?? "NO MOVE"}</strong>
+                  <strong>{opponentMove === "split" ? "CHIP IN" : opponentMove === "steal" ? "BAIL" : "NO MOVE"}</strong>
                 </span>
               </div>
               <button
@@ -855,7 +855,7 @@ export default function Home() {
             <>
               <p className="decision-caption" role="status">
                 {myMove
-                  ? `You chose ${myMove.toUpperCase()}. Waiting for the reveal…`
+                  ? `You chose ${myMove === "split" ? "CHIP IN" : "BAIL"}. Waiting for the reveal…`
                   : secondsLeft === 0
                     ? "Time’s up. Settling the round…"
                     : !reputations
@@ -876,8 +876,8 @@ export default function Home() {
                   onClick={() => void submitMove("split")}
                 >
                   <span className="move-icon" aria-hidden="true">=</span>
-                  <strong>SPLIT</strong>
-                  <span>Do your part</span>
+                  <strong>CHIP IN</strong>
+                  <span>we share it</span>
                 </button>
                 <button
                   className="move-button move-button--steal"
@@ -892,8 +892,8 @@ export default function Home() {
                   onClick={() => void submitMove("steal")}
                 >
                   <span className="move-icon" aria-hidden="true">×</span>
-                  <strong>STEAL</strong>
-                  <span>Take your chances</span>
+                  <strong>BAIL</strong>
+                  <span>you do it, I walk</span>
                 </button>
               </div>
               <p className="fine-print">
