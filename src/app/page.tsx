@@ -422,7 +422,7 @@ export default function Home() {
     void (async () => {
       try {
         const query = roomLink
-          ? client.from("room_leaderboard").select("*").limit(20)
+          ? client.from("room_leaderboard").select("*").eq("room_id", roomLink.id).order("score", { ascending: false }).limit(5)
           : client.from("leaderboard").select("*").limit(10);
         const { data, error: queryError } = await query;
         if (queryError) throw queryError;
@@ -472,7 +472,7 @@ export default function Home() {
         const askHouse = roomLink ? wantHouse : Date.now() - startedAt >= 5000;
         if (!id && askHouse) {
           const house = roomLink
-            ? await client.rpc("play_house", { p_room: roomLink.id })
+            ? await client.rpc("play_house", { p_room: roomLink.id, p_force: true })
             : await client.rpc("play_house");
           if (house.error) throw house.error;
           if (!active) return;
@@ -707,6 +707,26 @@ export default function Home() {
     resultCopy = `You froze. ${atHandle(opponentHandle)} took the round.`;
   }
 
+  const exitGame = () => {
+    sessionStorage.removeItem("splitsteal-match");
+    setMatchId(null);
+    setMatch(null);
+    setSelected(null);
+    setReputations(null);
+    setError("");
+    setWantHouse(false);
+    if (roomLink) {
+      window.location.assign("/rooms");
+      return;
+    }
+    setPhase("entry");
+  };
+  const exitButton = (
+    <button type="button" className="exit-button" onClick={exitGame}>
+      ← {roomLink ? "Rooms" : "Home"}
+    </button>
+  );
+
   return (
     <main className="phone-shell">
       <header className="app-header">
@@ -786,6 +806,7 @@ export default function Home() {
                   {wantHouse ? "Calling The House…" : "Play The House while I wait"}
                 </button>
               </div>
+              {exitButton}
             </>
           ) : (
             <>
@@ -804,6 +825,7 @@ export default function Home() {
                 <span className="pulse-dot" />
                 Looking for an opponent…
               </div>
+              {exitButton}
             </>
           )}
         </section>
@@ -905,6 +927,7 @@ export default function Home() {
               >
                 Go again <span aria-hidden="true">↗</span>
               </button>
+              {exitButton}
             </>
           ) : (
             <>

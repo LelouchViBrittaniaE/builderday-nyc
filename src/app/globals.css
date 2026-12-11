@@ -766,3 +766,17 @@ h1 {
     gap: 12px;
   }
 }
+
+.exit-button {
+  align-self: center;
+  background: none;
+  border: 0;
+  color: inherit;
+  opacity: 0.7;
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 10px 16px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.exit-button:hover { opacity: 1; text-decoration: underline; }
