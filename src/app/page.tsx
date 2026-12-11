@@ -315,13 +315,13 @@ export default function Home() {
 
     let active = true;
     if (!signInRequest.current) {
-      signInRequest.current = client.auth
-        .signInAnonymously()
-        .then(({ data, error: authError }) => {
-          if (authError) throw authError;
-          if (!data.user) throw new Error("Could not sign in.");
-          return data.user.id;
-        });
+      signInRequest.current = client.auth.getSession().then(async ({ data }) => {
+        if (data.session?.user) return data.session.user.id;
+        const { data: d, error: authError } = await client.auth.signInAnonymously();
+        if (authError) throw authError;
+        if (!d.user) throw new Error("Could not sign in.");
+        return d.user.id;
+      });
     }
 
     void signInRequest.current
@@ -399,9 +399,10 @@ export default function Home() {
           .select("*")
           .limit(10);
         if (queryError) throw queryError;
+        const rows = ((data ?? []) as Row[]).filter((row) => Number(row.games) > 0);
         if (active) {
-          setLeaderboard((data ?? []) as Row[]);
-          setLeaderboardStatus(data?.length ? "" : "No rounds yet. Set the tone.");
+          setLeaderboard(rows);
+          setLeaderboardStatus(rows.length ? "" : "No rounds yet. Set the tone.");
         }
       } catch {
         if (active) setLeaderboardStatus("Leaderboard unavailable");
