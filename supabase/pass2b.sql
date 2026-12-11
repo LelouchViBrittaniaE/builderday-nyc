@@ -21,6 +21,7 @@ begin
   if r.id is null then raise exception 'no room with that code'; end if;
 
   if r.is_private and not exists (select 1 from room_members where room_id = r.id and player_id = me) then
+    if p_passcode is null then return null; end if;   -- no passcode yet: ask for one, don't count it as a try
     -- One passcode check at a time per room, so parallel calls can't all read a count of 0.
     perform pg_advisory_xact_lock(hashtextextended(r.id::text, 0));
     delete from room_join_attempts where at < now() - interval '1 hour';
