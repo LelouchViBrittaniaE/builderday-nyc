@@ -233,3 +233,14 @@ join players p on p.id = t.pid
 where p.id <> '00000000-0000-0000-0000-000000000001'
 group by t.room_id, p.id, p.handle;
 grant select on public.room_leaderboard to anon, authenticated;
+
+-- Lobby list: every room with live activity counts (private rooms show a lock; joining needs the passcode).
+create or replace view public.open_rooms as
+select r.id, r.code, r.name, r.is_private, r.created_at,
+       (select count(*) from room_members m where m.room_id = r.id)::int as members,
+       (select count(*) from queue q where q.room_id = r.id and q.last_seen > now() - interval '6 seconds')::int as waiting,
+       (select count(*) from matches x where x.room_id = r.id and x.status = 'open')::int as live_matches,
+       greatest(r.created_at,
+                (select max(x.created_at) from matches x where x.room_id = r.id)) as last_active
+from rooms r;
+grant select on public.open_rooms to anon, authenticated;
