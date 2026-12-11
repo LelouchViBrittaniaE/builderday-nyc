@@ -28,11 +28,12 @@ create table if not exists public.matches (
   p2_points int,
   heat int not null default 1,            -- payoff multiplier, fixed when the match is created
   created_at timestamptz not null default now(),
-  deadline timestamptz not null default now() + interval '15 seconds',
+  deadline timestamptz not null default now() + interval '30 seconds',
   resolved_at timestamptz
 );
 -- Columns added after the first run (create table if not exists skips them on reruns).
 alter table public.matches add column if not exists heat int not null default 1;
+alter table public.matches alter column deadline set default now() + interval '30 seconds';  -- 30s to answer (AJ, 19:10)
 create index if not exists matches_resolved_idx on public.matches (resolved_at desc);
 
 -- Secret moves: RLS on, no policies => clients can never read or write directly.
