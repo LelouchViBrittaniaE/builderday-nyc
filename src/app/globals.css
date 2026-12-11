@@ -73,7 +73,7 @@ a {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 430px;
+  max-width: 880px;
   min-height: 100vh;
   min-height: 100svh;
   margin: 0 auto;
@@ -671,24 +671,10 @@ h1 {
   }
 }
 
-@media (min-width: 520px) {
-  body {
-    display: grid;
-    min-height: 100vh;
-    place-items: center;
-    background: #070808;
-  }
-
+@media (min-width: 720px) {
   .phone-shell {
-    width: 390px;
-    height: min(844px, calc(100vh - 48px));
-    min-height: 0;
-    overflow: auto;
-    border: 14px solid #1c1d1f;
-    border-radius: 44px;
-    box-shadow:
-      0 30px 80px rgba(0, 0, 0, 0.45),
-      inset 0 0 0 2px #2a2b2e;
+    padding-right: 40px;
+    padding-left: 40px;
   }
 }
 
