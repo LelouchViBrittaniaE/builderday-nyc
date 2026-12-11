@@ -260,6 +260,8 @@ export default function Home() {
   const [roomLink, setRoomLink] = useState<{ id: string; code: string } | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [wantHouse, setWantHouse] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [authStatus, setAuthStatus] = useState(
     supabase ? "Signing in…" : "Waiting for configuration",
   );
@@ -279,7 +281,6 @@ export default function Home() {
   const [leaderboardStatus, setLeaderboardStatus] = useState("Loading…");
 
   const signInRequest = useRef<Promise<string> | null>(null);
-  const expiredMatch = useRef<string | null>(null);
   const submittingRef = useRef(false);
 
   const mySide: 1 | 2 = userId && userId === playerId(match, 2) ? 2 : 1;
@@ -383,8 +384,16 @@ export default function Home() {
         });
         const stored = sessionStorage.getItem("splitsteal-match");
         if (stored) {
-          setMatchId(stored);
-          setPhase("match");
+          const storedMatch = await fetchMatch(stored);
+          const mine =
+            playerId(storedMatch, 1) === userId ||
+            playerId(storedMatch, 2) === userId;
+          if (storedMatch && mine) {
+            setMatchId(stored);
+            setPhase("match");
+          } else {
+            sessionStorage.removeItem("splitsteal-match");
+          }
         }
         return;
       }
@@ -412,12 +421,21 @@ export default function Home() {
 
     void (async () => {
       try {
-        const { data, error: queryError } = await client
-          .from("leaderboard")
-          .select("*")
-          .limit(10);
+        const query = roomLink
+          ? client.from("room_leaderboard").select("*").limit(20)
+          : client.from("leaderboard").select("*").limit(10);
+        const { data, error: queryError } = await query;
         if (queryError) throw queryError;
-        const rows = ((data ?? []) as Row[]).filter((row) => Number(row.games) > 0);
+        const rows = ((data ?? []) as Row[]).filter((row) => {
+          if (roomLink) {
+            const rid = text(row, ["room_id", "room"]);
+            const code = text(row, ["code", "room_code"]).toUpperCase();
+            if (rid) return rid === roomLink.id;
+            if (code) return code === roomLink.code;
+            return true;
+          }
+          return Number(row.games) > 0;
+        });
         if (active) {
           setLeaderboard(rows);
           setLeaderboardStatus(rows.length ? "" : "No rounds yet. Set the tone.");
@@ -430,13 +448,14 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, [userId, isFinished]);
+  }, [userId, isFinished, roomLink]);
 
   useEffect(() => {
     const client = supabase;
     if (!client || phase !== "waiting") return;
 
     let active = true;
+    let found = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const startedAt = Date.now();
 
@@ -450,7 +469,8 @@ export default function Home() {
         if (!active) return;
 
         let id = matchIdFrom(data);
-        if (!id && Date.now() - startedAt >= 5000) {
+        const askHouse = roomLink ? wantHouse : Date.now() - startedAt >= 5000;
+        if (!id && askHouse) {
           const house = roomLink
             ? await client.rpc("play_house", { p_room: roomLink.id })
             : await client.rpc("play_house");
@@ -460,6 +480,7 @@ export default function Home() {
         }
 
         if (id) {
+          found = true;
           setMatch(null);
           setSelected(null);
           setReputations(null);
@@ -473,7 +494,12 @@ export default function Home() {
         }
         setError("");
       } catch (queueError: unknown) {
-        if (active) setError(errorMessage(queueError));
+        const message = errorMessage(queueError);
+        if (roomLink && /join the room/i.test(message)) {
+          window.location.assign(`/rooms?code=${encodeURIComponent(roomLink.code)}`);
+          return;
+        }
+        if (active) setError(message);
       }
 
       if (active) timeout = setTimeout(() => void queue(), 2000);
@@ -481,11 +507,19 @@ export default function Home() {
 
     void queue();
 
+    const leave = () => {
+      if (found) return;
+      void client.rpc("leave_queue").then(() => undefined, () => undefined);
+    };
+    window.addEventListener("pagehide", leave);
+
     return () => {
       active = false;
       if (timeout) clearTimeout(timeout);
+      window.removeEventListener("pagehide", leave);
+      leave();
     };
-  }, [phase, roomLink]);
+  }, [phase, roomLink, wantHouse]);
 
   useEffect(() => {
     const client = supabase;
@@ -528,6 +562,18 @@ export default function Home() {
   }, [matchId]);
 
   useEffect(() => {
+    if (!match || !userId) return;
+    const p1 = playerId(match, 1);
+    const p2 = playerId(match, 2);
+    if ((p1 || p2) && p1 !== userId && p2 !== userId) {
+      sessionStorage.removeItem("splitsteal-match");
+      setMatch(null);
+      setMatchId(null);
+      setPhase("entry");
+    }
+  }, [match, userId]);
+
+  useEffect(() => {
     if (!matchId || !myId || myId !== userId) return;
     let active = true;
 
@@ -552,20 +598,11 @@ export default function Home() {
 
   useEffect(() => {
     const client = supabase;
-    if (
-      !client ||
-      !matchId ||
-      !isOpen ||
-      secondsLeft > 0 ||
-      expiredMatch.current === matchId
-    ) {
-      return;
-    }
+    if (!client || !matchId || !isOpen || secondsLeft > 0) return;
 
-    expiredMatch.current = matchId;
     let active = true;
 
-    void (async () => {
+    const tick = async () => {
       try {
         const { error: expireError } = await client.rpc("expire_match", {
           mid: matchId,
@@ -576,10 +613,14 @@ export default function Home() {
       } catch (expireError: unknown) {
         if (active) setError(errorMessage(expireError));
       }
-    })();
+    };
+
+    void tick();
+    const interval = setInterval(() => void tick(), 2000);
 
     return () => {
       active = false;
+      clearInterval(interval);
     };
   }, [matchId, isOpen, secondsLeft]);
 
@@ -720,26 +761,51 @@ export default function Home() {
 
       {phase === "waiting" && (
         <section className="screen waiting-screen" aria-live="polite">
-          <p className="eyebrow accent-text">YOU’RE IN THE QUEUE</p>
-          {roomLink && (
-            <p className="room-chip">
-              Room {roomLink.code || "—"} · <Link href="/rooms">Rooms</Link>
-            </p>
+          {roomLink ? (
+            <>
+              <p className="eyebrow accent-text">YOUR ROOM</p>
+              <h1 className="room-code">{roomLink.code || "—"}</h1>
+              <p className="intro-copy">Waiting for your friend. The House stays out until you ask.</p>
+              <div className="home-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => {
+                    const link = `${window.location.origin}/rooms?code=${encodeURIComponent(roomLink.code)}`;
+                    void navigator.clipboard.writeText(link).then(() => setCopied(true));
+                  }}
+                >
+                  {copied ? "Copied" : "Copy invite link"}
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => setWantHouse(true)}
+                  disabled={wantHouse}
+                >
+                  {wantHouse ? "Calling The House…" : "Play The House while I wait"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="eyebrow accent-text">YOU’RE IN THE QUEUE</p>
+              <div className="waiting-mark" aria-hidden="true">
+                <span>S</span>
+                <span>X</span>
+              </div>
+              <h1>Finding your other half.</h1>
+              <p className="intro-copy">
+                Another New Yorker. One shared chore.
+                <br />
+                The house steps in if nobody’s around.
+              </p>
+              <div className="waiting-status">
+                <span className="pulse-dot" />
+                Looking for an opponent…
+              </div>
+            </>
           )}
-          <div className="waiting-mark" aria-hidden="true">
-            <span>S</span>
-            <span>X</span>
-          </div>
-          <h1>Finding your other half.</h1>
-          <p className="intro-copy">
-            Another New Yorker. One shared chore.
-            <br />
-            The house steps in if nobody’s around.
-          </p>
-          <div className="waiting-status">
-            <span className="pulse-dot" />
-            Looking for an opponent…
-          </div>
         </section>
       )}
 
@@ -777,7 +843,9 @@ export default function Home() {
             @{myHandle.replace(/^@+/, "")} · {reputations?.me.score ?? homeStats?.score ?? 0} pts · HEAT x{reputations?.me.heat ?? homeStats?.heat ?? 1}
           </p>
           <p className="fine-print">
-            Both chip in pays 3× your heat and raises it. Bail on a chip-in pays 5× and resets it. Both bail pays 1×.
+            {/house/i.test(opponentHandle)
+              ? "The House pays 1× and does not change your heat."
+              : "Both chip in pays 3× your heat and raises it. Bail on a chip-in pays 5× and resets it. Both bail pays 1×."}
           </p>
 
           {isFinished ? (

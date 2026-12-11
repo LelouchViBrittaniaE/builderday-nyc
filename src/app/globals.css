@@ -97,8 +97,8 @@ a {
 }
 
 .icon-button {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--foreground);
@@ -118,6 +118,13 @@ a {
   justify-content: center;
   text-align: center;
   text-decoration: none;
+}
+
+.room-code {
+  margin: 8px 0;
+  font-size: 64px;
+  letter-spacing: 0.18em;
+  text-align: center;
 }
 
 .room-chip {
