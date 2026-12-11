@@ -87,8 +87,68 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 25px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--border);
+}
+
+.header-tools {
+  display: flex;
+  gap: 8px;
+}
+
+.icon-button {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.home-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.home-actions .primary-button,
+.rooms-link {
+  flex: 1;
+  text-align: center;
+  text-decoration: none;
+}
+
+.room-chip {
+  margin: 8px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.popup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 100%);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #151719;
+}
+
+.popup p {
+  margin: 0;
 }
 
 .wordmark {

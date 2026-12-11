@@ -257,6 +257,9 @@ export default function Home() {
   const [homeStats, setHomeStats] = useState<{ score: number; heat: number } | null>(
     null,
   );
+  const [roomLink, setRoomLink] = useState<{ id: string; code: string } | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState(
     supabase ? "Signing in…" : "Waiting for configuration",
   );
@@ -311,7 +314,7 @@ export default function Home() {
     : fallbackDeadline;
   const secondsLeft = deadline
     ? Math.max(0, Math.ceil((deadline - now) / 1000))
-    : 15;
+    : 30;
 
   useEffect(() => {
     const client = supabase;
@@ -344,6 +347,17 @@ export default function Home() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("room");
+    if (!id) return;
+    setRoomLink({ id, code: (params.get("code") || "").toUpperCase() });
+  }, []);
+
+  useEffect(() => {
+    if (roomLink && savedHandle && phase === "entry") setPhase("waiting");
+  }, [roomLink, savedHandle, phase]);
 
   useEffect(() => {
     const client = supabase;
@@ -428,13 +442,18 @@ export default function Home() {
 
     const queue = async () => {
       try {
-        const { data, error: queueError } = await client.rpc("join_queue");
+        const queued = roomLink
+          ? await client.rpc("join_queue", { p_room: roomLink.id })
+          : await client.rpc("join_queue");
+        const { data, error: queueError } = queued;
         if (queueError) throw queueError;
         if (!active) return;
 
         let id = matchIdFrom(data);
         if (!id && Date.now() - startedAt >= 5000) {
-          const house = await client.rpc("play_house");
+          const house = roomLink
+            ? await client.rpc("play_house", { p_room: roomLink.id })
+            : await client.rpc("play_house");
           if (house.error) throw house.error;
           if (!active) return;
           id = matchIdFrom(house.data);
@@ -446,7 +465,7 @@ export default function Home() {
           setReputations(null);
           setMatchId(id);
           sessionStorage.setItem("splitsteal-match", id);
-          setFallbackDeadline(Date.now() + 15000);
+          setFallbackDeadline(Date.now() + 30000);
           setNow(Date.now());
           setError("");
           setPhase("match");
@@ -466,7 +485,7 @@ export default function Home() {
       active = false;
       if (timeout) clearTimeout(timeout);
     };
-  }, [phase]);
+  }, [phase, roomLink]);
 
   useEffect(() => {
     const client = supabase;
@@ -564,18 +583,19 @@ export default function Home() {
     };
   }, [matchId, isOpen, secondsLeft]);
 
-  async function startGame(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function playNow() {
     const client = supabase;
-    const h = handle.trim().replace(/^@+/, "");
+    const h = (savedHandle || handle).trim().replace(/^@+/, "");
     if (!client || !userId || !h || busy) return;
 
     setBusy(true);
     setError("");
     try {
-      const { error: handleError } = await client.rpc("set_handle", { h });
-      if (handleError) throw handleError;
-      setSavedHandle(h);
+      if (h !== savedHandle) {
+        const { error: handleError } = await client.rpc("set_handle", { h });
+        if (handleError) throw handleError;
+        setSavedHandle(h);
+      }
       setPhase("waiting");
     } catch (handleError: unknown) {
       setError(errorMessage(handleError));
@@ -652,93 +672,60 @@ export default function Home() {
         <Link className="wordmark" href="/" aria-label="Split or Steal home">
           SPLIT <span>/</span> STEAL
         </Link>
-        <span className="city-tag">NYC</span>
+        <div className="header-tools">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Rules"
+            onClick={() => setInfoOpen(true)}
+          >
+            i
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Show QR code"
+            onClick={() => setQrOpen(true)}
+          >
+            QR
+          </button>
+        </div>
       </header>
 
       {phase === "entry" && (
         <section className="screen entry-screen">
-          <p className="eyebrow accent-text">ONE CITY. TWO CHOICES.</p>
-          <h1>
-            Who does
-            <br />
-            <span className="accent-text">the dishes?</span>
-          </h1>
           <p className="intro-copy">
-            Get paired. Split or steal.
-            <br />
-            Live with it.
+            A game of Split or Steal to decide who does the chores
           </p>
-
-          <div className="rules-card">
-            <div className="rule-row">
-              <span className="rule-symbol split-text">S / S</span>
-              <div>
-                <strong>Both chip in</strong>
-                <p>You share the chore.</p>
-              </div>
-            </div>
-            <div className="rule-row">
-              <span className="rule-symbol steal-text">S / X</span>
-              <div>
-                <strong>One bails</strong>
-                <p>The other person does it. You walk.</p>
-              </div>
-            </div>
-            <div className="rule-row">
-              <span className="rule-symbol muted-text">X / X</span>
-              <div>
-                <strong>Both bail</strong>
-                <p>Nobody does it. The pile grows.</p>
-              </div>
-            </div>
-          </div>
-
-          {savedHandle && homeStats && (
-            <p className="intro-copy">
-              You are @{savedHandle} · {homeStats.score} pts · HEAT x{homeStats.heat}
-            </p>
-          )}
-          <form onSubmit={startGame} className="handle-form">
-            <label htmlFor="handle" className="eyebrow">
-              WHAT SHOULD WE CALL YOU?
-            </label>
-            <div className="handle-input">
-              <span aria-hidden="true">@</span>
-              <input
-                id="handle"
-                name="handle"
-                value={handle}
-                onChange={(event) => setHandle(event.target.value)}
-                placeholder="your_handle"
-                autoComplete="nickname"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                disabled={!userId || busy}
-              />
-            </div>
+          <p className="intro-copy">
+            {savedHandle
+              ? `You are @${savedHandle} · ${homeStats?.score ?? 0} pts · HEAT x${homeStats?.heat ?? 1}`
+              : authStatus}
+          </p>
+          <div className="home-actions">
             <button
               className="primary-button"
-              type="submit"
-              disabled={!userId || !handle.trim().replace(/^@+/, "") || busy}
+              type="button"
+              onClick={() => void playNow()}
+              disabled={!userId || !(savedHandle || handle).trim() || busy}
             >
-              {busy
-                ? "Joining…"
-                : homeStats && homeStats.score > 0
-                  ? "Play again"
-                  : "Find my opponent"}
-              <span aria-hidden="true">↗</span>
+              {busy ? "Joining…" : "Play now"}
             </button>
-          </form>
-          <p className="connection-status" role="status">
-            {authStatus}
-          </p>
+            <Link className="primary-button rooms-link" href="/rooms">
+              Rooms
+            </Link>
+          </div>
         </section>
       )}
 
       {phase === "waiting" && (
         <section className="screen waiting-screen" aria-live="polite">
           <p className="eyebrow accent-text">YOU’RE IN THE QUEUE</p>
+          {roomLink && (
+            <p className="room-chip">
+              Room {roomLink.code || "—"} · <Link href="/rooms">Rooms</Link>
+            </p>
+          )}
           <div className="waiting-mark" aria-hidden="true">
             <span>S</span>
             <span>X</span>
@@ -780,6 +767,11 @@ export default function Home() {
               </span>
             )}
           </div>
+          {roomLink && (
+            <p className="room-chip">
+              Room {roomLink.code || "—"} · <Link href="/rooms">Rooms</Link>
+            </p>
+          )}
 
           <p className="intro-copy">
             @{myHandle.replace(/^@+/, "")} · {reputations?.me.score ?? homeStats?.score ?? 0} pts · HEAT x{reputations?.me.heat ?? homeStats?.heat ?? 1}
@@ -845,23 +837,6 @@ export default function Home() {
               >
                 Go again <span aria-hidden="true">↗</span>
               </button>
-              <figure className="qr-section">
-                <div className="qr-square">
-                  <QRCodeSVG
-                    value={BUILDER_DAY_URL}
-                    size={112}
-                    level="M"
-                    marginSize={4}
-                    bgColor="#ffffff"
-                    fgColor="#111111"
-                    title="Open Split or Steal: NYC"
-                  />
-                </div>
-                <figcaption>
-                  <strong>Bring someone into the mess.</strong>
-                  <span>Scan to play Split or Steal: NYC</span>
-                </figcaption>
-              </figure>
             </>
           ) : (
             <>
@@ -922,7 +897,7 @@ export default function Home() {
         </p>
       )}
 
-      {(phase === "entry" || isFinished) && (
+      {isFinished && (
         <section className="leaderboard-section" aria-label="Leaderboard">
           <div className="section-heading">
             <h2>THE BLOCK</h2>
@@ -951,6 +926,49 @@ export default function Home() {
       )}
 
       <footer className="app-footer">SMALL CHOICES. SHARED CONSEQUENCES.</footer>
+
+      {infoOpen && (
+        <div className="popup-backdrop" role="presentation" onClick={() => setInfoOpen(false)}>
+          <div
+            className="popup"
+            role="dialog"
+            aria-label="Rules"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <p><strong>Both chip in.</strong> You share the chore. Pays 3× your heat and raises it.</p>
+            <p><strong>One bails.</strong> The other person does it. Pays 5× and resets heat.</p>
+            <p><strong>Both bail.</strong> Nobody does it. Pays 1×.</p>
+            <p>30 seconds to answer.</p>
+            <button type="button" className="primary-button" onClick={() => setInfoOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {qrOpen && (
+        <div className="popup-backdrop" role="presentation" onClick={() => setQrOpen(false)}>
+          <div
+            className="popup"
+            role="dialog"
+            aria-label="QR code"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <QRCodeSVG
+              value={BUILDER_DAY_URL}
+              size={160}
+              level="M"
+              marginSize={4}
+              bgColor="#ffffff"
+              fgColor="#111111"
+              title="Open Split or Steal: NYC"
+            />
+            <button type="button" className="primary-button" onClick={() => setQrOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
