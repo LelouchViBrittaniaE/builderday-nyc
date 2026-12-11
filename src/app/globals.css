@@ -787,3 +787,182 @@ h1 {
   .waiting-mark { margin: 18px 0 14px; }
   .waiting-mark span { width: 66px; height: 84px; font-size: 38px; }
 }
+
+/* Result screen: exit + scores side by side under "Go again". */
+.result-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.popup {
+  max-height: calc(100svh - 48px);
+  overflow-y: auto;
+}
+
+.leaderboard-section--popup {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* One-screen rule for the round and the result (G2): on any viewport up to
+   900px tall the match screen uses compact spacing so the whole round, and the
+   whole verdict, fit without vertical scroll. Home and waiting are untouched. */
+@media (max-height: 900px) {
+  .phone-shell--match {
+    padding-top: calc(12px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .phone-shell--match .app-header {
+    padding-bottom: 8px;
+  }
+
+  .phone-shell--match .icon-button {
+    width: 38px;
+    height: 38px;
+  }
+
+  .phone-shell--match .app-footer {
+    padding-top: 10px;
+  }
+
+  .match-screen {
+    padding-top: 10px;
+  }
+
+  .match-screen .round-heading {
+    min-height: 0;
+    margin-bottom: 4px;
+  }
+
+  .match-screen .timer {
+    padding: 4px 9px;
+    font-size: 16px;
+  }
+
+  .match-screen .room-chip {
+    margin: 0;
+  }
+
+  .match-screen .intro-copy {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .match-screen .payout-print {
+    margin: 4px 0 8px;
+    font-size: 10px;
+    line-height: 1.4;
+  }
+
+  .match-screen .chore-card {
+    padding: 12px 16px;
+  }
+
+  .match-screen .chore-card h1 {
+    margin: 4px 0 6px;
+    font-size: clamp(28px, 8vw, 36px);
+  }
+
+  .match-screen .players-grid {
+    margin-top: 8px;
+  }
+
+  .match-screen .player-card {
+    padding: 8px 10px;
+  }
+
+  .match-screen .player-handle {
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+
+  .match-screen .history {
+    margin-top: 6px;
+  }
+
+  .match-screen .history-label {
+    margin-top: 4px;
+  }
+
+  .match-screen .decision-caption {
+    min-height: 0;
+    margin: 8px 0;
+    line-height: 1.4;
+  }
+
+  .match-screen .move-button {
+    min-height: 112px;
+    padding: 10px;
+  }
+
+  .match-screen .move-icon {
+    font-size: 32px;
+  }
+
+  .match-screen .move-button strong {
+    margin-top: 6px;
+    font-size: 20px;
+  }
+
+  .match-screen .move-button > span:last-child {
+    margin-top: 4px;
+  }
+
+  .match-screen > .fine-print:last-child {
+    margin-top: 6px;
+  }
+
+  .match-screen .result-title {
+    margin: 6px 0 8px;
+    font-size: clamp(28px, 8vw, 38px);
+  }
+
+  .match-screen .result-card {
+    padding: 12px 16px;
+  }
+
+  .match-screen .outcome-copy {
+    margin-top: 6px;
+    font-size: 19px;
+    line-height: 1.3;
+  }
+
+  .match-screen .outcome-points {
+    margin-top: 4px;
+  }
+
+  .match-screen .revealed-moves {
+    margin: 10px 0;
+  }
+
+  .match-screen .primary-button {
+    min-height: 48px;
+    padding: 11px 19px;
+  }
+
+  .match-screen .result-actions .exit-button {
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+
+  .phone-shell--match .error-message {
+    margin-top: 8px;
+    padding: 8px 12px;
+  }
+}
+
+/* Short phones (iPhone SE, 667px): a little tighter still. */
+@media (max-height: 700px) {
+  .match-screen .move-button {
+    min-height: 100px;
+  }
+
+  .match-screen .chore-card > p:last-child:not(.outcome-copy) {
+    font-size: 12px;
+  }
+}

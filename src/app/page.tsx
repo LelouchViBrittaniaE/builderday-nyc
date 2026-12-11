@@ -260,7 +260,11 @@ export default function Home() {
   const [roomLink, setRoomLink] = useState<{ id: string; code: string } | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [scoresOpen, setScoresOpen] = useState(false);
   const [wantHouse, setWantHouse] = useState(false);
+  // True once the stored round (if any) has been checked, so a room link never
+  // joins the queue before we know whether a finished round should be shown.
+  const [booted, setBooted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [authStatus, setAuthStatus] = useState(
     supabase ? "Signing in…" : "Waiting for configuration",
@@ -282,6 +286,9 @@ export default function Home() {
 
   const signInRequest = useRef<Promise<string> | null>(null);
   const submittingRef = useRef(false);
+  // Read by the running queue loop; changing it must not restart the loop.
+  const wantHouseRef = useRef(false);
+  const houseKick = useRef<(() => void) | null>(null);
 
   const mySide: 1 | 2 = userId && userId === playerId(match, 2) ? 2 : 1;
   const opponentSide: 1 | 2 = mySide === 1 ? 2 : 1;
@@ -357,8 +364,8 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (roomLink && savedHandle && phase === "entry") setPhase("waiting");
-  }, [roomLink, savedHandle, phase]);
+    if (roomLink && booted && savedHandle && phase === "entry") setPhase("waiting");
+  }, [roomLink, booted, savedHandle, phase]);
 
   useEffect(() => {
     const client = supabase;
@@ -376,25 +383,43 @@ export default function Home() {
         | { handle?: string; score?: number; heat?: number }
         | null;
       if (row?.handle) {
+        // Resolve the stored round BEFORE publishing the handle: a room link
+        // auto-joins the queue once a handle is known, and it must never join
+        // behind a round that is about to be shown.
+        let resume: string | null = null;
+        const stored = sessionStorage.getItem("splitsteal-match");
+        if (stored) {
+          let storedMatch: Row | null = null;
+          try {
+            storedMatch = await fetchMatch(stored);
+          } catch {
+            storedMatch = null;
+          }
+          if (!active) return;
+          const mine =
+            playerId(storedMatch, 1) === userId ||
+            playerId(storedMatch, 2) === userId;
+          // A stored round is shown only on the page it belongs to: the room in
+          // the URL, or the public game when neither has a room.
+          const urlRoom = new URLSearchParams(window.location.search).get("room") || "";
+          const matchRoom = text(storedMatch, ["room_id"]);
+          if (storedMatch && mine && matchRoom === urlRoom) {
+            resume = stored;
+          } else {
+            sessionStorage.removeItem("splitsteal-match");
+          }
+        }
         setSavedHandle(row.handle);
         setHandle(row.handle);
         setHomeStats({
           score: typeof row.score === "number" ? row.score : 0,
           heat: typeof row.heat === "number" ? row.heat : 1,
         });
-        const stored = sessionStorage.getItem("splitsteal-match");
-        if (stored) {
-          const storedMatch = await fetchMatch(stored);
-          const mine =
-            playerId(storedMatch, 1) === userId ||
-            playerId(storedMatch, 2) === userId;
-          if (storedMatch && mine) {
-            setMatchId(stored);
-            setPhase("match");
-          } else {
-            sessionStorage.removeItem("splitsteal-match");
-          }
+        if (resume) {
+          setMatchId(resume);
+          setPhase("match");
         }
+        setBooted(true);
         return;
       }
       const h = randomHandle();
@@ -407,6 +432,7 @@ export default function Home() {
       setSavedHandle(h);
       setHandle(h);
       setHomeStats({ score: 0, heat: 1 });
+      setBooted(true);
     })();
 
     return () => {
@@ -456,41 +482,55 @@ export default function Home() {
 
     let active = true;
     let found = false;
+    let inFlight = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const startedAt = Date.now();
 
+    // A match id from the server is a real round: always switch to it, even if
+    // this loop was cancelled while the call was in flight.
+    const enterMatch = (id: string) => {
+      found = true;
+      setMatch(null);
+      setSelected(null);
+      setReputations(null);
+      setMatchId(id);
+      sessionStorage.setItem("splitsteal-match", id);
+      setFallbackDeadline(Date.now() + 30000);
+      setNow(Date.now());
+      setError("");
+      setPhase("match");
+    };
+
     const queue = async () => {
+      inFlight = true;
       try {
         const queued = roomLink
           ? await client.rpc("join_queue", { p_room: roomLink.id })
           : await client.rpc("join_queue");
         const { data, error: queueError } = queued;
         if (queueError) throw queueError;
-        if (!active) return;
 
         let id = matchIdFrom(data);
-        const askHouse = roomLink ? wantHouse : Date.now() - startedAt >= 5000;
-        if (!id && askHouse) {
+        if (id) {
+          enterMatch(id);
+          return;
+        }
+        if (!active) return;
+
+        const askHouse = roomLink
+          ? wantHouseRef.current
+          : Date.now() - startedAt >= 5000;
+        if (askHouse) {
           const house = roomLink
             ? await client.rpc("play_house", { p_room: roomLink.id, p_force: true })
             : await client.rpc("play_house");
           if (house.error) throw house.error;
-          if (!active) return;
           id = matchIdFrom(house.data);
-        }
-
-        if (id) {
-          found = true;
-          setMatch(null);
-          setSelected(null);
-          setReputations(null);
-          setMatchId(id);
-          sessionStorage.setItem("splitsteal-match", id);
-          setFallbackDeadline(Date.now() + 30000);
-          setNow(Date.now());
-          setError("");
-          setPhase("match");
-          return;
+          if (id) {
+            enterMatch(id);
+            return;
+          }
+          if (!active) return;
         }
         setError("");
       } catch (queueError: unknown) {
@@ -500,12 +540,20 @@ export default function Home() {
           return;
         }
         if (active) setError(message);
+      } finally {
+        inFlight = false;
       }
 
-      if (active) timeout = setTimeout(() => void queue(), 2000);
+      if (active && !found) timeout = setTimeout(() => void queue(), 2000);
     };
 
     void queue();
+    // "Play The House" asks the running loop to try now instead of restarting it.
+    houseKick.current = () => {
+      if (!active || found || inFlight) return;
+      if (timeout) clearTimeout(timeout);
+      void queue();
+    };
 
     const leave = () => {
       if (found) return;
@@ -515,11 +563,12 @@ export default function Home() {
 
     return () => {
       active = false;
+      houseKick.current = null;
       if (timeout) clearTimeout(timeout);
       window.removeEventListener("pagehide", leave);
       leave();
     };
-  }, [phase, roomLink, wantHouse]);
+  }, [phase, roomLink]);
 
   useEffect(() => {
     const client = supabase;
@@ -705,7 +754,10 @@ export default function Home() {
   } else if (isFinished && !myMove && opponentMove) {
     resultTitle = "You froze.";
     resultCopy = `You froze. ${atHandle(opponentHandle)} took the round.`;
+  } else if (isFinished && !myMove && !opponentMove) {
+    resultCopy = "Nobody answered in time. No points.";
   }
+  const nobodyMoved = isFinished && !myMove && !opponentMove;
 
   const exitGame = () => {
     sessionStorage.removeItem("splitsteal-match");
@@ -715,6 +767,7 @@ export default function Home() {
     setReputations(null);
     setError("");
     setWantHouse(false);
+    wantHouseRef.current = false;
     if (roomLink) {
       window.location.assign("/rooms");
       return;
@@ -728,7 +781,7 @@ export default function Home() {
   );
 
   return (
-    <main className="phone-shell">
+    <main className={`phone-shell${phase === "match" ? " phone-shell--match" : ""}`}>
       <header className="app-header">
         <Link className="wordmark" href="/" aria-label="Split or Steal home">
           SPLIT <span>/</span> STEAL
@@ -800,7 +853,11 @@ export default function Home() {
                 <button
                   type="button"
                   className="primary-button"
-                  onClick={() => setWantHouse(true)}
+                  onClick={() => {
+                    wantHouseRef.current = true;
+                    setWantHouse(true);
+                    houseKick.current?.();
+                  }}
                   disabled={wantHouse}
                 >
                   {wantHouse ? "Calling The House…" : "Play The House while I wait"}
@@ -864,11 +921,13 @@ export default function Home() {
           <p className="intro-copy">
             @{myHandle.replace(/^@+/, "")} · {reputations?.me.score ?? homeStats?.score ?? 0} pts · HEAT x{reputations?.me.heat ?? homeStats?.heat ?? 1}
           </p>
-          <p className="fine-print">
-            {/house/i.test(opponentHandle)
-              ? "The House pays 1× and does not change your heat."
-              : "Both chip in pays 3× your heat and raises it. Bail on a chip-in pays 5× and resets it. Both bail pays 1×."}
-          </p>
+          {!isFinished && (
+            <p className="fine-print payout-print">
+              {/house/i.test(opponentHandle)
+                ? "The House pays 1× and does not change your heat."
+                : "Both chip in pays 3× your heat and raises it. Bail on a chip-in pays 5× and resets it. Both bail pays 1×."}
+            </p>
+          )}
 
           {isFinished ? (
             <>
@@ -876,8 +935,8 @@ export default function Home() {
               <div className="chore-card result-card">
                 <p className="eyebrow">HERE’S WHAT HAPPENED</p>
                 <p className="outcome-copy">{resultCopy}</p>
-                {myPoints !== null && (
-                  <p className="outcome-copy">+{myPoints}</p>
+                {myPoints !== null && !nobodyMoved && (
+                  <p className="outcome-copy outcome-points">+{myPoints}</p>
                 )}
               </div>
             </>
@@ -927,7 +986,16 @@ export default function Home() {
               >
                 Go again <span aria-hidden="true">↗</span>
               </button>
-              {exitButton}
+              <div className="result-actions">
+                {exitButton}
+                <button
+                  type="button"
+                  className="exit-button"
+                  onClick={() => setScoresOpen(true)}
+                >
+                  Scores
+                </button>
+              </div>
             </>
           ) : (
             <>
@@ -988,34 +1056,6 @@ export default function Home() {
         </p>
       )}
 
-      {isFinished && (
-        <section className="leaderboard-section" aria-label="Leaderboard">
-          <div className="section-heading">
-            <h2>THE BLOCK</h2>
-            <span className="eyebrow">LEADERBOARD</span>
-          </div>
-          {!supabase ? (
-            <p className="empty-state">Waiting for configuration</p>
-          ) : leaderboardStatus ? (
-            <p className="empty-state">{leaderboardStatus}</p>
-          ) : (
-            <ol className="leaderboard-list">
-              {leaderboard.map((row, index) => (
-                <li key={text(row, ["player_id", "id", "handle"]) || index}>
-                  <span className="rank">{String(index + 1).padStart(2, "0")}</span>
-                  <span className="leader-handle">
-                    {atHandle(text(row, ["handle"]) || "anonymous")}
-                  </span>
-                  <span className="leader-score">
-                    {text(row, ["score", "points", "wins"]) || "—"}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      )}
-
       <footer className="app-footer">SMALL CHOICES. SHARED CONSEQUENCES.</footer>
 
       {infoOpen && (
@@ -1031,6 +1071,52 @@ export default function Home() {
             <p><strong>Both bail.</strong> Nobody does it. Pays 1×.</p>
             <p>30 seconds to answer.</p>
             <button type="button" className="primary-button" onClick={() => setInfoOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {scoresOpen && (
+        <div className="popup-backdrop" role="presentation" onClick={() => setScoresOpen(false)}>
+          <div
+            className="popup"
+            role="dialog"
+            aria-label={roomLink ? `Room ${roomLink.code} scores` : "Leaderboard"}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <section className="leaderboard-section leaderboard-section--popup">
+              <div className="section-heading">
+                {roomLink ? (
+                  <h2>ROOM {roomLink.code || "—"}</h2>
+                ) : (
+                  <>
+                    <h2>THE BLOCK</h2>
+                    <span className="eyebrow">LEADERBOARD</span>
+                  </>
+                )}
+              </div>
+              {!supabase ? (
+                <p className="empty-state">Waiting for configuration</p>
+              ) : leaderboardStatus ? (
+                <p className="empty-state">{leaderboardStatus}</p>
+              ) : (
+                <ol className="leaderboard-list">
+                  {leaderboard.map((row, index) => (
+                    <li key={text(row, ["player_id", "id", "handle"]) || index}>
+                      <span className="rank">{String(index + 1).padStart(2, "0")}</span>
+                      <span className="leader-handle">
+                        {atHandle(text(row, ["handle"]) || "anonymous")}
+                      </span>
+                      <span className="leader-score">
+                        {text(row, ["score", "points", "wins"]) || "—"}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+            <button type="button" className="primary-button" onClick={() => setScoresOpen(false)}>
               Close
             </button>
           </div>
