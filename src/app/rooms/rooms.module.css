@@ -156,3 +156,19 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+.inviteLine {
+  margin: 30px 0 0;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.inviteBlock {
+  margin-top: 12px;
+}
+
+.bigJoin {
+  min-height: 64px;
+  font-size: 18px;
+}

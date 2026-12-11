@@ -30,19 +30,31 @@ type OpenRoom = {
 
 const NOT_ON = "Rooms are not switched on yet. Try again in a minute.";
 
+function friendly(msg: string): string {
+  if (/too many tries/i.test(msg)) return "Too many wrong tries. Wait a minute and try again.";
+  return msg;
+}
+
 function errorMessage(err: unknown): string {
   if (err && typeof err === "object" && "message" in err) {
     const m = (err as { message?: unknown }).message;
-    if (typeof m === "string" && m.trim()) return m;
+    if (typeof m === "string" && m.trim()) return friendly(m);
   }
-  if (typeof err === "string" && err.trim()) return err;
+  if (typeof err === "string" && err.trim()) return friendly(err);
   return "Something went wrong. Try again.";
 }
 
 function goToRoom(id: string, code: string) {
+  // Keep the ?seat=N test identity (see src/lib/supabase.ts) across the redirect.
+  const seat = new URLSearchParams(window.location.search).get("seat");
+  const seatPart = seat && /^[0-9]{1,2}$/.test(seat) ? `&seat=${seat}` : "";
   window.location.assign(
-    `/?room=${encodeURIComponent(id)}&code=${encodeURIComponent(code.toUpperCase())}`,
+    `/?room=${encodeURIComponent(id)}&code=${encodeURIComponent(code.toUpperCase())}${seatPart}`,
   );
+}
+
+function cleanCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 8);
 }
 
 function activity(room: OpenRoom): number {
@@ -75,7 +87,23 @@ export default function RoomsPage() {
   const [codePass, setCodePass] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
 
+  // Invite link: /rooms?code=ABCD
+  const [invite, setInvite] = useState<string | null>(null);
+  const codeFormRef = useRef<HTMLFormElement | null>(null);
+  const codePassRef = useRef<HTMLInputElement | null>(null);
+  const codeJoinRef = useRef<HTMLButtonElement | null>(null);
+  const inviteJoinRef = useRef<HTMLButtonElement | null>(null);
+  const inviteFocused = useRef(false);
+
   const signInRequest = useRef<Promise<string> | null>(null);
+
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("code");
+    if (!raw || !/^[A-Za-z]{1,8}$/.test(raw)) return;
+    const code = raw.toUpperCase();
+    setInvite(code);
+    setCodeInput(code);
+  }, []);
 
   // Sign in exactly like the game: reuse the session; only sign in anonymously if none.
   useEffect(() => {
@@ -167,6 +195,39 @@ export default function RoomsPage() {
   }, [loadRooms]);
 
   const ready = Boolean(supabase && userId && handle) && !busy;
+
+  const inviteRoom = invite && rooms ? rooms.find((r) => r.code.toUpperCase() === invite) ?? null : null;
+  const invitePublic = Boolean(inviteRoom && !inviteRoom.is_private);
+  const inviteMissing = Boolean(invite && rooms !== null && !inviteRoom);
+
+  // Bring the invited player to the code form; focus once the room list tells us public/private.
+  useEffect(() => {
+    if (!invite) return;
+    codeFormRef.current?.scrollIntoView({ block: "center" });
+  }, [invite]);
+
+  useEffect(() => {
+    if (!invite || inviteFocused.current) return;
+    if (rooms === null && !roomsOff) return;
+    inviteFocused.current = true;
+    const target = invitePublic ? inviteJoinRef.current ?? codeJoinRef.current : codePassRef.current;
+    target?.focus({ preventScroll: true });
+    codeFormRef.current?.scrollIntoView({ block: "center" });
+  }, [invite, rooms, roomsOff, invitePublic]);
+
+  async function joinInvite() {
+    if (!ready || !invite) return;
+    setBusy(true);
+    setCodeError(null);
+    try {
+      const msg = await joinRoom(invite, null);
+      if (msg) setCodeError(msg);
+    } catch (err) {
+      setCodeError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function createRoom(e: FormEvent) {
     e.preventDefault();
@@ -410,10 +471,28 @@ export default function RoomsPage() {
             </form>
 
             {/* Have a code? */}
-            <form className={styles.block} onSubmit={(e) => void submitCode(e)}>
+            {invite && (
+              <p className={styles.inviteLine}>You were invited to game {invite}.</p>
+            )}
+            <form
+              ref={codeFormRef}
+              className={`${styles.block} ${invite ? styles.inviteBlock : ""}`}
+              onSubmit={(e) => void submitCode(e)}
+            >
               <div className="section-heading">
                 <h2>HAVE A CODE?</h2>
               </div>
+              {invite && invitePublic && (
+                <button
+                  ref={inviteJoinRef}
+                  type="button"
+                  className={`primary-button ${styles.bigJoin}`}
+                  onClick={() => void joinInvite()}
+                  disabled={!ready}
+                >
+                  Join {invite} <span>→</span>
+                </button>
+              )}
               <label className={styles.label} htmlFor="join-code">
                 Game code
               </label>
@@ -423,9 +502,9 @@ export default function RoomsPage() {
                 type="text"
                 autoComplete="off"
                 autoCapitalize="characters"
-                maxLength={4}
+                maxLength={8}
                 value={codeInput}
-                onChange={(e) => setCodeInput(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))}
+                onChange={(e) => setCodeInput(cleanCode(e.target.value))}
                 placeholder="ABCD"
               />
               <label className={styles.label} htmlFor="join-pass">
@@ -433,6 +512,7 @@ export default function RoomsPage() {
               </label>
               <input
                 id="join-pass"
+                ref={codePassRef}
                 className={styles.input}
                 type="password"
                 autoComplete="off"
@@ -440,9 +520,14 @@ export default function RoomsPage() {
                 value={codePass}
                 onChange={(e) => setCodePass(e.target.value)}
               />
-              <button type="submit" className="primary-button" disabled={!ready}>
+              <button ref={codeJoinRef} type="submit" className="primary-button" disabled={!ready}>
                 Join game <span>→</span>
               </button>
+              {inviteMissing && codeInput === invite && (
+                <p className="error-message" role="alert">
+                  No game with code {invite}. Check the code or start your own.
+                </p>
+              )}
               {codeError && (
                 <p className="error-message" role="alert">
                   {codeError}
