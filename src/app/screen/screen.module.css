@@ -1,8 +1,10 @@
+/* Big screen for a TV or projector. Everything scales with the viewport and the page never
+   scrolls: the grid is exactly one viewport and every cell may shrink (min-height/min-width 0). */
 .screen {
   display: grid;
-  grid-template-columns: 1fr 1.1fr 1fr;
-  grid-template-rows: 1fr auto;
-  gap: 3vw;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 3vh 3vw;
   width: 100vw;
   height: 100vh;
   padding: 3vh 3vw;
@@ -10,6 +12,7 @@
   background: #0a0a0a;
   color: #fff;
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  line-height: 1.2;
 }
 
 .left,
@@ -17,7 +20,9 @@
 .right {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .left,
@@ -28,6 +33,7 @@
 }
 
 .qrBox {
+  flex: none;
   padding: 1.2vw;
   background: #fff;
   border-radius: 1vw;
@@ -39,28 +45,55 @@
   height: min(26vw, 50vh);
 }
 
+/* Room mode: the room header sits above the QR, so the code is a little smaller. */
+.qrSmall {
+  display: block;
+  width: min(24vw, 42vh);
+  height: min(24vw, 42vh);
+}
+
 .scan {
   margin-top: 2vh;
-  font-size: 2.4vw;
+  font-size: clamp(16px, min(2.4vw, 4.4vh), 64px);
   font-weight: 700;
   color: #facc15;
 }
 
 .title {
   margin: 1vh 0 0;
-  font-size: 3.6vw;
+  font-size: clamp(22px, min(3.6vw, 6.4vh), 96px);
   font-weight: 800;
   line-height: 1.05;
 }
 
 .tagline {
   margin-top: 0.5vh;
-  font-size: 1.8vw;
+  font-size: clamp(14px, min(1.8vw, 3.2vh), 48px);
   color: #a3a3a3;
 }
 
+.roomTitle {
+  margin: 0;
+  font-size: clamp(24px, min(4vw, 7vh), 110px);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: 0.06em;
+  color: #facc15;
+}
+
+.roomName {
+  max-width: 100%;
+  margin: 0.4vh 0 2vh;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: clamp(16px, min(2vw, 3.6vh), 56px);
+  font-weight: 700;
+  color: #e5e5e5;
+}
+
 .label {
-  font-size: 2.2vw;
+  font-size: clamp(14px, min(2.2vw, 4vh), 56px);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -68,21 +101,28 @@
 }
 
 .trust {
-  font-size: 14vw;
+  font-size: min(14vw, 26vh);
   font-weight: 900;
   line-height: 1;
   color: #4ade80;
   font-variant-numeric: tabular-nums;
 }
 
+.trustEmpty {
+  margin: 2vh 0;
+  font-size: clamp(18px, min(2.8vw, 5vh), 72px);
+  font-weight: 800;
+  color: #737373;
+}
+
 .sub {
-  font-size: 1.4vw;
+  font-size: clamp(13px, min(1.4vw, 2.5vh), 40px);
   color: #737373;
 }
 
 .streakLabel {
   margin-top: 3vh;
-  font-size: 1.4vw;
+  font-size: clamp(13px, min(1.4vw, 2.5vh), 40px);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -98,25 +138,28 @@
   padding: 0.6vh 1.6vw;
   border: 0.3vw solid #f97316;
   border-radius: 999px;
-  font-size: 3.4vw;
+  font-size: clamp(18px, min(3.4vw, 6vh), 90px);
   font-weight: 900;
   color: #f97316;
 }
 
 .board {
+  min-height: 0;
   margin: 1.5vh 0 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
 }
 
 .row {
   display: grid;
-  grid-template-columns: 3vw 1fr auto;
+  grid-template-columns: 2.2em minmax(0, 1fr) auto;
   gap: 1vw;
   align-items: baseline;
   padding: 0.7vh 0;
   border-bottom: 1px solid #262626;
-  font-size: 2vw;
+  /* 1920x1080 -> 38px; never below 16px. */
+  font-size: clamp(16px, min(2vw, 3.6vh), 52px);
 }
 
 .rank {
@@ -125,6 +168,7 @@
 }
 
 .handle {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -135,6 +179,7 @@
   font-weight: 800;
   color: #facc15;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .badge {
@@ -142,7 +187,7 @@
   padding: 0 0.6vw;
   border: 0.15vw solid #f97316;
   border-radius: 999px;
-  font-size: 1.3vw;
+  font-size: 0.65em;
   font-weight: 900;
   color: #f97316;
   vertical-align: middle;
@@ -150,22 +195,25 @@
 
 .ticker {
   grid-column: 1 / -1;
+  min-width: 0;
   padding-top: 1.5vh;
   border-top: 2px solid #262626;
 }
 
 .lines {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.4vh 3vw;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 1.5vw;
+  /* 1920x1080 -> 28.8px; never below 14px. */
+  font-size: clamp(14px, min(1.5vw, 2.7vh), 40px);
   font-weight: 600;
 }
 
 .lines li {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -184,12 +232,41 @@
 }
 
 .empty {
-  font-size: 1.6vw;
+  font-size: clamp(14px, min(1.6vw, 2.9vh), 44px);
   color: #737373;
 }
 
 .error {
   margin-top: 0.5vh;
-  font-size: 0.8vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: clamp(11px, 0.8vw, 20px);
   color: #f87171;
+}
+
+/* Room notices (private room, unknown code, looking up): one centered column. */
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5vh;
+  text-align: center;
+}
+
+.noticeLine {
+  max-width: 80vw;
+  margin: 1vh 0;
+  font-size: clamp(18px, min(2.6vw, 4.6vh), 72px);
+  font-weight: 700;
+  color: #fff;
+}
+
+.cityLink {
+  font-size: clamp(16px, min(2vw, 3.6vh), 56px);
+  font-weight: 700;
+  color: #facc15;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
