@@ -31,12 +31,14 @@ type Reputation = {
   handle: string;
   last5: string;
   heat: number;
+  score: number;
 };
 
 const EMPTY_REPUTATION: Reputation = {
   handle: "",
   last5: "",
   heat: 1,
+  score: 0,
 };
 
 function text(row: Row | null, keys: string[]): string {
@@ -172,10 +174,12 @@ async function loadReputation(id: string): Promise<Reputation> {
     }
   }
 
+  const score = row?.score;
   return {
     handle: text(row, ["handle"]),
     last5: text(row, ["last5"]),
     heat: heat ?? 1,
+    score: typeof score === "number" && Number.isFinite(score) ? score : 0,
   };
 }
 
@@ -776,6 +780,13 @@ export default function Home() {
               </span>
             )}
           </div>
+
+          <p className="intro-copy">
+            @{myHandle.replace(/^@+/, "")} · {reputations?.me.score ?? homeStats?.score ?? 0} pts · HEAT x{reputations?.me.heat ?? homeStats?.heat ?? 1}
+          </p>
+          <p className="fine-print">
+            Both chip in pays 3× your heat and raises it. Bail on a chip-in pays 5× and resets it. Both bail pays 1×.
+          </p>
 
           {isFinished ? (
             <>
